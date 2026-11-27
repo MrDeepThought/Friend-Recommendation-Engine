@@ -170,6 +170,36 @@ def test_threshold_metrics_without_predicted_positives():
     assert found["f1"] == 0 and found["recall"] == 0 and np.isnan(found["precision"])
 
 
+def test_roc_auc_interval_matches_a_plain_bootstrap():
+    rng = np.random.default_rng(0)
+    labels = np.r_[np.ones(30, dtype=int), np.zeros(70, dtype=int)]
+    scores = np.round(rng.random(100) + 0.4 * labels, 1)  # rounded, so there are ties
+    low, high = metrics.roc_auc_interval(labels, scores, 4000, 0.95, seed=1)
+    positive, negative = np.arange(30), np.arange(30, 100)
+    plain = []
+    for _ in range(4000):
+        drawn = np.r_[rng.choice(positive, 30), rng.choice(negative, 70)]
+        plain.append(metrics.roc_auc(labels[drawn], scores[drawn]))
+
+    assert [low, high] == pytest.approx(np.quantile(plain, [0.025, 0.975]), abs=0.01)
+    assert low < metrics.roc_auc(labels, scores) < high
+    assert (low, high) == metrics.roc_auc_interval(labels, scores, 4000, 0.95, seed=1)
+
+
+def test_mrr_interval():
+    ranks = np.array([1, 2, 4, 10, 1, 3])
+    low, high = metrics.mrr_interval(ranks, 2000, 0.95, seed=0)
+
+    assert low < metrics.mrr(ranks) < high
+    assert metrics.mrr_interval(np.ones(5), 100, 0.95, seed=0) == (1.0, 1.0)
+    assert np.isnan(metrics.mrr_interval(ranks[:1], 100, 0.95, seed=0)).all()
+
+
+@pytest.mark.parametrize("labels", [[1, 0, 0], [0, 0, 0]])
+def test_roc_auc_interval_needs_two_of_each_class(labels):
+    assert np.isnan(metrics.roc_auc_interval(labels, np.arange(3.0), 100, 0.95, seed=0)).all()
+
+
 # --- protocols -----------------------------------------------------------------------
 
 
@@ -202,6 +232,24 @@ def test_binary_protocol_per_bucket(toy):
     assert values(rows, "warm")["roc_auc"] == 1.0
 
 
+def test_intervals_only_below_the_size_limit(toy):
+    splits, scorer = toy
+    table = splits.buckets["val_binary"]
+    small = protocols.evaluate_binary(
+        scorer, "val", splits, table, ci=protocols.CIParams(below_n=6)
+    )
+    interval = {row["bucket"] for row in small if row["metric"] == "roc_auc_ci_low"}
+    counts = {row["bucket"]: row["n"] for row in small}
+
+    assert interval == {bucket for bucket, n in counts.items() if n < 6}
+    assert "all" not in interval  # 6 pairs: not below the limit
+    ranking = splits.ranking["val"]
+    without = protocols.evaluate_ranking(scorer, "val", ranking, ci=protocols.CIParams(below_n=3))
+    assert "mrr_ci_low" not in values(without)
+    found = values(protocols.evaluate_ranking(scorer, "val", ranking))
+    assert found["mrr_ci_low"] <= found["mrr"] <= found["mrr_ci_high"]
+
+
 def test_test_threshold_is_selected_on_validation(toy):
     splits, scorer = toy
     rows = protocols.evaluate_binary(scorer, "test", splits, splits.buckets["test_binary"])
@@ -232,7 +280,14 @@ def test_evaluate_follows_the_eval_config(toy):
     cfg = load_cfg(["eval.hits_k=[2]", "eval.protocols=[ranking]"])
     rows = protocols.evaluate(scorer, "val", splits, cfg.eval)
 
-    assert [row["metric"] for row in rows] == ["mrr", "hits@2", "mrr_vs_hard", "mrr_vs_random"]
+    assert [row["metric"] for row in rows] == [
+        "mrr",
+        "hits@2",
+        "mrr_vs_hard",
+        "mrr_vs_random",
+        "mrr_ci_low",
+        "mrr_ci_high",
+    ]
 
 
 def test_default_eval_config():
@@ -241,6 +296,7 @@ def test_default_eval_config():
     assert list(cfg.eval.protocols) == ["binary", "ranking"]
     assert list(cfg.eval.hits_k) == [1, 3, 10]
     assert cfg.eval.lowdeg_threshold == 2
+    assert protocols.CIParams(**cfg.eval.ci) == protocols.CIParams()
     assert cfg.eval.select_metric == "val/ranking/mrr"
     assert results.default_results_file().parts[-2:] == ("results", "fb_results.csv")
     assert cfg.logger.wandb.project == "fb-link-prediction"
@@ -334,6 +390,18 @@ def test_pivot_keeps_the_latest_run_of_each_configuration(toy, tmp_path):
     assert table["value", True].item() == pytest.approx(7 / 12)
     assert table["n", True].item() == 3
     assert results.pivot_results("ranking", "mrr", split="test", path=path).empty
+
+
+def test_pivot_takes_the_interval_of_the_same_run(toy):
+    older = make_rows(toy, timestamp="2026-11-27T09:00:00+00:00", run_id="older")
+    newer = make_rows(toy, timestamp="2026-11-27T10:00:00+00:00", run_id="newer")
+    newer_without = [row for row in newer if "_ci_" not in row["metric"]]
+
+    def pivot(rows):
+        return results.pivot_results("ranking", "mrr", split="val", results=pd.DataFrame(rows))
+
+    assert pivot(older + newer)["ci_low", False].notna().all()
+    assert "ci_low" not in pivot(older + newer_without).columns.get_level_values(0)
 
 
 # --- W&B -----------------------------------------------------------------------------
@@ -463,6 +531,7 @@ def test_plots_are_saved_as_png(toy, tmp_path):
 
     assert len(figures["auc"].axes) == len(protocols.BINARY_BUCKETS)
     assert "n = 4 pairs" in figures["auc"].axes[0].get_title()
+    assert "bootstrap CI" in figures["mrr"].get_suptitle()  # 3 queries: under the limit
     for name, figure in figures.items():
         path = plots.save_figure(figure, name, tmp_path)
         assert path == tmp_path / "figures" / f"{name}.png"

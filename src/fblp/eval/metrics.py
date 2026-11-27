@@ -89,6 +89,26 @@ def hits_at_k(ranks: np.ndarray, k: int) -> float:
     return float(np.mean(ranks <= k)) if ranks.size else float("nan")
 
 
+def mrr_interval(ranks: np.ndarray, n_boot: int, level: float, seed: int) -> tuple[float, float]:
+    """Return a percentile bootstrap interval for MRR, resampling queries.
+
+    NaN for fewer than two queries.
+    """
+    reciprocal = 1.0 / np.asarray(ranks, dtype=np.float64)
+    if reciprocal.size < 2:
+        return float("nan"), float("nan")
+    rng = np.random.default_rng(seed)
+    drawn = rng.integers(0, reciprocal.size, size=(n_boot, reciprocal.size))
+    return _percentiles(reciprocal[drawn].mean(axis=1), level)
+
+
+def _percentiles(estimates: np.ndarray, level: float) -> tuple[float, float]:
+    if not 0 < level < 1:
+        raise ValueError(f"The interval level must be in (0, 1), got {level}")
+    low, high = np.quantile(estimates, [(1 - level) / 2, (1 + level) / 2])
+    return float(low), float(high)
+
+
 # --- binary ----------------------------------------------------------------------
 
 
@@ -110,6 +130,33 @@ def avg_precision(labels: np.ndarray, scores: np.ndarray) -> float:
     if not _both_classes(labels):
         return float("nan")
     return float(average_precision_score(labels, scores))
+
+
+def roc_auc_interval(
+    labels: np.ndarray, scores: np.ndarray, n_boot: int, level: float, seed: int
+) -> tuple[float, float]:
+    """Return a percentile bootstrap interval for ROC-AUC.
+
+    Positives and negatives are resampled separately, so every resample has both. NaN with
+    fewer than two of either: resampling one pair would hide its uncertainty. Memory grows
+    with positives times negatives, so this is meant for small sets.
+    """
+    labels = _as_labels(labels)
+    scores = as_scores(scores, len(labels))
+    positive, negative = scores[labels == 1], scores[labels == 0]
+    if min(positive.size, negative.size) < 2:
+        return float("nan"), float("nan")
+    # AUC is the share of (positive, negative) pairs in the right order, ties counting half.
+    difference = positive[:, None] - negative[None, :]
+    wins = (difference > 0) + 0.5 * (difference == 0)
+    rng = np.random.default_rng(seed)
+    # How often each pair is drawn in each resample.
+    weight_pos, weight_neg = (
+        rng.multinomial(size, np.full(size, 1 / size), size=n_boot)
+        for size in (positive.size, negative.size)
+    )
+    estimates = ((weight_pos @ wins) * weight_neg).sum(axis=1) / (positive.size * negative.size)
+    return _percentiles(estimates, level)
 
 
 def best_f1_threshold(labels: np.ndarray, scores: np.ndarray) -> float:

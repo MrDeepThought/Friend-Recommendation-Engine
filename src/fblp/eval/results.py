@@ -220,7 +220,8 @@ def pivot_results(
     """Compare configurations on one metric, without and with link heuristics.
 
     Only the latest run of each configuration counts. Nothing is averaged: every data split
-    and seed keeps its own row.
+    and seed keeps its own row. If that run saved a bootstrap interval for the metric, it
+    is returned too.
 
     Args:
         protocol: ``"binary"`` or ``"ranking"``.
@@ -231,20 +232,31 @@ def pivot_results(
         path: The CSV file, as for :func:`load_results`.
 
     Returns:
-        A table indexed by configuration, with columns ``value`` and ``n`` for each value of
-        ``use_heuristics``. Empty if no row matches.
+        A table indexed by configuration, with columns ``value`` and ``n`` (and ``ci_low``
+        and ``ci_high`` where there are intervals) for each value of ``use_heuristics``.
+        Empty if no row matches.
     """
     table = load_results(path) if results is None else results
     table = table[
-        (table["protocol"] == protocol)
-        & (table["metric"] == metric)
-        & (table["bucket"] == bucket)
-        & (table["split"] == split)
+        (table["protocol"] == protocol) & (table["bucket"] == bucket) & (table["split"] == split)
     ]
-    if table.empty:
-        return pd.DataFrame()
     keys = [*_CONFIG_COLUMNS, "use_heuristics"]
-    # Compare real times: text order breaks across time zones. Ties keep file order.
-    order = pd.to_datetime(table["timestamp"], utc=True).argsort(kind="stable")
-    latest = table.iloc[order].drop_duplicates(keys, keep="last")
-    return latest.set_index(keys)[["value", "n"]].unstack("use_heuristics").sort_index()
+
+    def latest(name: str) -> pd.DataFrame:
+        found = table[table["metric"] == name]
+        # Compare real times: text order breaks across time zones. Ties keep file order.
+        order = pd.to_datetime(found["timestamp"], utc=True).argsort(kind="stable")
+        return found.iloc[order].drop_duplicates(keys, keep="last")
+
+    chosen = latest(metric)
+    if chosen.empty:
+        return pd.DataFrame()
+    columns = ["value", "n"]
+    for end in ("low", "high"):
+        bounds = latest(f"{metric}_ci_{end}")
+        # Only an interval from the same run: an older run's wouldn't belong to this value.
+        bounds = bounds[[*keys, "run_id", "value"]].rename(columns={"value": f"ci_{end}"})
+        chosen = chosen.merge(bounds, how="left", on=[*keys, "run_id"])
+        if chosen[f"ci_{end}"].notna().any():
+            columns.append(f"ci_{end}")
+    return chosen.set_index(keys)[columns].unstack("use_heuristics").sort_index()

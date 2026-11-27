@@ -76,6 +76,12 @@ def _grouped_bars(ax: Axes, table: pd.DataFrame, models: Sequence[str]) -> None:
             continue
         runs = table["n", use_heuristics].reindex(models)
         values = table["value", use_heuristics].reindex(models).to_numpy(dtype=float)
+        low, high = (
+            table[name, use_heuristics].reindex(models).to_numpy(dtype=float)
+            if (name, use_heuristics) in table.columns
+            else np.full(len(models), np.nan)
+            for name in ("ci_low", "ci_high")
+        )
         ax.barh(
             positions,
             np.nan_to_num(values),
@@ -85,13 +91,25 @@ def _grouped_bars(ax: Axes, table: pd.DataFrame, models: Sequence[str]) -> None:
             edgecolor="white",
             linewidth=1.5,
         )
-        for y, value, n in zip(positions, values, runs, strict=True):
+        shown = np.isfinite(low) & np.isfinite(high)
+        if shown.any():
+            ax.errorbar(
+                (low[shown] + high[shown]) / 2,
+                positions[shown],
+                xerr=(high[shown] - low[shown]) / 2,
+                fmt="none",
+                ecolor=_INK,
+                elinewidth=1,
+                capsize=2.5,
+            )
+        ends = np.fmax(np.nan_to_num(values), high)  # labels go past bar and whisker
+        for y, value, end, n in zip(positions, values, ends, runs, strict=True):
             if pd.isna(n):  # this configuration wasn't run
                 continue
             text = "undefined" if np.isnan(value) else f"{value:.3f}"
             ax.annotate(
                 text,
-                (np.nan_to_num(value), y),
+                (end, y),
                 xytext=(3, 0),
                 textcoords="offset points",
                 va="center",
@@ -99,6 +117,11 @@ def _grouped_bars(ax: Axes, table: pd.DataFrame, models: Sequence[str]) -> None:
                 color=_INK,
             )
     ax.set_yticks(np.arange(len(models)), models)
+
+
+def _interval_note(*tables: pd.DataFrame) -> str:
+    shown = any("ci_low" in table.columns.get_level_values(0) for table in tables)
+    return "; whiskers: bootstrap CI" if shown else ""
 
 
 def _sample_size(table: pd.DataFrame) -> str:
@@ -127,9 +150,8 @@ def plot_mrr_comparison(results: pd.DataFrame, *, split: str = "test") -> Figure
     _style(ax, "x")
     ax.set_xlim(0, 1.08)
     ax.set_xlabel("MRR (higher is better)", color=_MUTED)
-    figure.suptitle(
-        f"Ranking MRR on {split}, n = {_sample_size(table)} queries", color=_INK, fontsize=11
-    )
+    title = f"Ranking MRR on {split}, n = {_sample_size(table)} queries{_interval_note(table)}"
+    figure.suptitle(title, color=_INK, fontsize=11)
     figure.legend(loc="outside lower center", ncols=2, frameon=False)
     return figure
 
@@ -159,7 +181,9 @@ def plot_auc_by_bucket(results: pd.DataFrame, *, split: str = "test") -> Figure:
         ax.set_xticks([0, 0.5, 1])
         ax.set_title(f"{bucket}\nn = {_sample_size(table)} pairs", color=_INK, fontsize=10)
     axes[0].invert_yaxis()  # shared, so once for every panel
-    figure.suptitle(f"Binary ROC-AUC on {split} by bucket (line: chance)", color=_INK, fontsize=11)
+    note = _interval_note(*tables.values())
+    title = f"Binary ROC-AUC on {split} by bucket (line: chance{note})"
+    figure.suptitle(title, color=_INK, fontsize=11)
     handles, labels = axes[0].get_legend_handles_labels()
     figure.legend(handles, labels, loc="outside lower center", ncols=2, frameon=False)
     return figure

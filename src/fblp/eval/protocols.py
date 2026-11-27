@@ -9,6 +9,7 @@ final configuration only.
 """
 
 from collections.abc import Sequence
+from dataclasses import dataclass
 from typing import Any, Protocol
 
 import numpy as np
@@ -37,6 +38,25 @@ class LinkScorer(Protocol):
                 cached heuristic table of :class:`fblp.features.store.FeatureStore`.
         """
         ...
+
+
+@dataclass(frozen=True)
+class CIParams:
+    """Bootstrap intervals, reported for results over fewer than ``below_n`` pairs or queries."""
+
+    below_n: int = 500
+    n_boot: int = 1000
+    level: float = 0.95
+    seed: int = 42
+
+
+def _interval_rows(
+    split: str, protocol: str, bucket: str, metric: str, bounds: tuple[float, float], n: int
+) -> list[dict]:
+    return [
+        _row(split, protocol, bucket, f"{metric}_ci_{end}", value, n)
+        for end, value in zip(("low", "high"), bounds, strict=True)
+    ]
 
 
 def _check_split(split: str) -> None:
@@ -122,6 +142,7 @@ def evaluate_binary(
     buckets: pd.DataFrame,
     *,
     lowdeg_threshold: int = 2,
+    ci: CIParams = CIParams(),
 ) -> list[dict[str, Any]]:
     """Run Protocol B on one split, overall and per bucket.
 
@@ -134,11 +155,13 @@ def evaluate_binary(
         splits: The splits.
         buckets: The split's bucket table, ``splits.buckets[f"{split}_binary"]``.
         lowdeg_threshold: Largest minimum degree in the ``lowdeg`` slice.
+        ci: Which buckets get a bootstrap interval, and how it is computed.
 
     Returns:
         One row per bucket and metric (``roc_auc``, ``avg_precision``, ``f1``,
         ``precision``, ``recall``), plus the ``threshold`` used, on bucket ``all``.
-        ``n`` is the number of pairs in the bucket.
+        Buckets under ``ci.below_n`` pairs also get ``roc_auc_ci_low`` and
+        ``roc_auc_ci_high``. ``n`` is the number of pairs in the bucket.
     """
     labels, scores = binary_scores(scorer, split, splits, buckets)
     if split == "val":
@@ -155,6 +178,9 @@ def evaluate_binary(
             **metrics.threshold_metrics(y, s, threshold),
         }
         rows += [_row(split, "binary", bucket, name, v, len(y)) for name, v in values.items()]
+        if len(y) < ci.below_n:
+            bounds = metrics.roc_auc_interval(y, s, ci.n_boot, ci.level, ci.seed)
+            rows += _interval_rows(split, "binary", bucket, "roc_auc", bounds, len(y))
     rows.append(_row(split, "binary", "all", "threshold", threshold, len(labels)))
     return rows
 
@@ -197,6 +223,7 @@ def evaluate_ranking(
     ranking_table: pd.DataFrame,
     *,
     hits_k: Sequence[int] = (1, 3, 10),
+    ci: CIParams = CIParams(),
 ) -> list[dict[str, Any]]:
     """Run Protocol R on one split. Ties count against the model.
 
@@ -209,9 +236,11 @@ def evaluate_ranking(
         split: ``"val"`` or ``"test"``.
         ranking_table: ``splits.ranking[split]``.
         hits_k: The ``k`` of each ``hits@k``.
+        ci: When and how to bootstrap an interval for ``mrr``.
 
     Returns:
-        One row per metric, bucket ``all``. ``n`` is the number of queries.
+        One row per metric, bucket ``all``; under ``ci.below_n`` queries also
+        ``mrr_ci_low`` and ``mrr_ci_high``. ``n`` is the number of queries.
     """
     ranks = ranking_ranks(scorer, split, ranking_table)
     n = len(ranks["all"])
@@ -224,6 +253,9 @@ def evaluate_ranking(
         _row(split, "ranking", "all", f"mrr_vs_{t}", metrics.mrr(ranks[t]), len(ranks[t]))
         for t in ("hard", "random")
     ]
+    if n < ci.below_n:
+        bounds = metrics.mrr_interval(ranks["all"], ci.n_boot, ci.level, ci.seed)
+        rows += _interval_rows(split, "ranking", "all", "mrr", bounds, n)
     return rows
 
 
@@ -239,6 +271,7 @@ def evaluate(
     chosen = list(eval_cfg["protocols"])
     if unknown := [name for name in chosen if name not in PROTOCOLS]:
         raise ValueError(f"Unknown protocols {unknown}; choose from {PROTOCOLS}")
+    ci = CIParams(**eval_cfg["ci"])
     rows = []
     if "binary" in chosen:
         rows += evaluate_binary(
@@ -247,7 +280,9 @@ def evaluate(
             splits,
             splits.buckets[f"{split}_binary"],
             lowdeg_threshold=eval_cfg["lowdeg_threshold"],
+            ci=ci,
         )
     if "ranking" in chosen:
-        rows += evaluate_ranking(scorer, split, splits.ranking[split], hits_k=eval_cfg["hits_k"])
+        ranking = splits.ranking[split]
+        rows += evaluate_ranking(scorer, split, ranking, hits_k=eval_cfg["hits_k"], ci=ci)
     return rows

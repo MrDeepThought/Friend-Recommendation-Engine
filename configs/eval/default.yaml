@@ -3,5 +3,10 @@ name: default
 protocols: [binary, ranking]
 hits_k: [1, 3, 10]
 lowdeg_threshold: 2              # "lowdeg" slice: min(deg_src, deg_dst) <= this
+ci:                              # bootstrap intervals for ROC-AUC and MRR
+  below_n: 500                   # only for results over fewer pairs or queries than this
+  n_boot: 1000
+  level: 0.95
+  seed: ${seed}
 select_metric: val/ranking/mrr   # model selection and early stopping
 results_file: ${paths.results}/fb_results.csv   # append-only
