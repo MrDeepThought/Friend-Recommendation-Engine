@@ -1,6 +1,7 @@
 # Full graph without label caps, for final runs.
 defaults:
   - base/fb@_here_
+  - override /features@_global_.link_features: link_large  # no ppr_s_d at this size
   - _self_
 
 name: fb_full

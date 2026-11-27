@@ -1,2 +1,87 @@
-# Placeholder: filled in by spec 03.
+# Link heuristics of a directed graph (spec 03, 4.2). Legacy column names are kept.
+# fb_legacy_like and fb_full use link_large, which is this list without ppr_s_d.
 name: link_default
+features:                 # columns, in order
+  # degree
+  - num_followers_s
+  - num_followers_d
+  - num_followees_s
+  - num_followees_d
+  # common neighbours
+  - inter_followers
+  - inter_followees
+  - n_paths_2
+  # similarity
+  - jaccard_followers
+  - jaccard_followees
+  - cosine_followers
+  - cosine_followees
+  - adar_followee
+  - adar_follower
+  - adar_paths
+  - pf_attach_followers
+  - pf_attach_followees
+  - follows_back
+  # paths
+  - shortest_path
+  - sp_unreachable
+  - same_comp
+  - ppr_s_d
+  # centrality
+  - page_rank_s
+  - page_rank_d
+  - katz_s
+  - katz_d
+  - hubs_s
+  - hubs_d
+  - authorities_s
+  - authorities_d
+  # weight
+  - weight_in
+  - weight_out
+  - weight_f1
+  - weight_f2
+  - weight_f3
+  - weight_f4
+  # SVD of the adjacency matrix
+  - svd_u_s_1
+  - svd_u_s_2
+  - svd_u_s_3
+  - svd_u_s_4
+  - svd_u_s_5
+  - svd_u_s_6
+  - svd_u_d_1
+  - svd_u_d_2
+  - svd_u_d_3
+  - svd_u_d_4
+  - svd_u_d_5
+  - svd_u_d_6
+  - svd_v_s_1
+  - svd_v_s_2
+  - svd_v_s_3
+  - svd_v_s_4
+  - svd_v_s_5
+  - svd_v_s_6
+  - svd_v_d_1
+  - svd_v_d_2
+  - svd_v_d_3
+  - svd_v_d_4
+  - svd_v_d_5
+  - svd_v_d_6
+  - svd_dot
+
+ppr:
+  alpha: 0.15             # restart probability
+  max_iter: 30
+shortest_path:
+  limit: 6                # longer or no path: limit + 1, and sp_unreachable = 1
+svd:
+  k: 6                    # keep in step with the svd_* names above
+
+runtime:                  # speed and memory only: not part of the cache key
+  force_rebuild: false    # true recomputes the feature cache
+  chunk_size: 50000       # pairs per sparse intersection
+  ppr_batch_size: 64      # sources per power iteration
+  path_batch_size: 64     # sources per shortest-path search
+  num_threads: null       # PPR workers; null picks from the cores and the memory budget
+  memory_budget_gb: 4.0

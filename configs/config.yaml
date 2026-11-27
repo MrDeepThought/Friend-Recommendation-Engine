@@ -1,7 +1,7 @@
 defaults:
-  - data: fb_sample
   - features@node_features: node_default
   - features@link_features: link_default
+  - data: fb_sample       # after the feature groups, so that a preset can override link_features
   - model: graphsage
   - eval: default
   - trainer: default

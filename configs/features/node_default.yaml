@@ -1,2 +1,32 @@
-# Placeholder: filled in by spec 03.
+# Structural node features, the GNN input (spec 03, 4.1). Computed per split graph and
+# standardised with the training statistics.
 name: node_default
+features:                 # columns, in order; anchor_ppr expands to anchor_ppr_1..K
+  - log_in_deg
+  - log_out_deg
+  - reciprocity
+  - is_isolated
+  - pagerank
+  - katz
+  - hub
+  - authority
+  - clustering            # igraph; drop it if memory is short on fb_full
+  - core_number
+  - log_avg_nbr_deg
+  - anchor_ppr
+
+# The pagerank and katz settings also drive the page_rank_* and katz_* link features.
+pagerank:
+  damping: 0.85
+  tol: 1.0e-10            # L1 change per iteration
+  max_iter: 200
+katz:
+  alpha: 0.005            # halved automatically if the iteration doesn't converge
+  beta: 1.0
+  tol: 1.0e-8
+  max_iter: 1000
+anchor_ppr:
+  n_anchors: 8            # top-PageRank nodes of train_mp, shared by every split
+  alpha: 0.15             # restart probability
+  tol: 1.0e-8
+  max_iter: 100
