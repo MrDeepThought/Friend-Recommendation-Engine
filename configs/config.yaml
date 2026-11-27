@@ -1,0 +1,18 @@
+defaults:
+  - data: fb_sample
+  - features@node_features: node_default
+  - features@link_features: link_default
+  - model: graphsage
+  - eval: default
+  - trainer: default
+  - logger: wandb
+  - _self_
+
+seed: 42
+device: auto            # auto -> cuda > mps > cpu (utils/device.py)
+use_heuristics: false   # concatenate link heuristics into the predictor (spec 06)
+paths:
+  root: ${hydra:runtime.cwd}   # fblp.config.resolve_paths replaces this with the repo root
+  raw_edges: data/train.csv
+  processed: data/processed
+  results: results
