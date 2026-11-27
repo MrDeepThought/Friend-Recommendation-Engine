@@ -1,2 +1,12 @@
-# Placeholder: filled in by spec 02.
+# ~5k-node snowball sample for unit and smoke tests (< 1 min).
+defaults:
+  - base/fb@_here_
+  - _self_
+
 name: fb_tiny
+graph_sample:
+  n_nodes: 5000
+label_caps:
+  train_pos: 5000
+  val_pos: 1000
+  test_pos: 2000

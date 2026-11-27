@@ -1,0 +1,35 @@
+# Settings shared by the Facebook presets (spec 02). Presets override only what differs.
+dataset: fb               # cache folder: <paths.processed>/<dataset>/<hash of this config>/
+seed: ${seed}             # label caps and the training negative pool
+force_rebuild: false      # true recomputes the cache; not part of the cache key
+
+graph_sample:
+  mode: snowball          # none | snowball
+  n_nodes: 100000
+  n_seeds: 200            # random seed nodes for the BFS
+  max_neighbors: 50       # random neighbours expanded per node (limits hub dominance)
+  seed: ${seed}
+
+split:                    # PyG RandomLinkSplit
+  num_val: 0.1
+  num_test: 0.2
+  disjoint_train_ratio: 0.3   # share of training edges used only for supervision, in (0, 1)
+  seed: ${seed}
+
+label_caps:               # applied after splitting; null = no cap
+  train_pos: 100000
+  val_pos: 20000
+  test_pos: 50000
+
+train_neg_pool_ratio: 5.0   # fixed training negatives per training positive
+
+ranking:
+  n_queries: 2000         # positives per evaluation split used as queries
+  n_neg: 99               # negatives per query
+  hard_frac: 0.5          # 2-hop negatives per query: floor(hard_frac * n_neg)
+  two_hop_mode: out       # out: s->u->v only | both: ignore direction at each step
+  walks_per_hard: 20      # random walks tried per wanted 2-hop negative
+  seed: ${seed}
+
+buckets:
+  min_positives: 100      # warn when a cold-start bucket has fewer positives

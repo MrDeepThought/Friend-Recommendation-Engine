@@ -1,2 +1,6 @@
-# Placeholder: filled in by spec 02.
+# Default development sample: ~100k-node snowball, small enough for a full-batch GNN.
+defaults:
+  - base/fb@_here_
+  - _self_
+
 name: fb_sample

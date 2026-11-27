@@ -1,2 +1,8 @@
-# Placeholder: filled in by spec 02.
+# Full graph with the base label caps, closest to the old pipeline. GNNs need neighbour sampling.
+defaults:
+  - base/fb@_here_
+  - _self_
+
 name: fb_legacy_like
+graph_sample:
+  mode: none
