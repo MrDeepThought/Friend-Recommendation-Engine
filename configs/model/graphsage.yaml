@@ -1,2 +1,7 @@
-# Placeholder: filled in by spec 06.
+# Directional GraphSAGE with an MLP head, trained end to end (spec 06).
+defaults:
+  - base/gnn@_here_
+  - _self_
+
 name: graphsage
+conv: sage                # SAGEConv, mean aggregation

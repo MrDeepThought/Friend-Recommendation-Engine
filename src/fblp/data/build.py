@@ -5,6 +5,7 @@ Usage: uv run python -m fblp.data.build data=fb_sample
 
 import json
 import logging
+import shutil
 import sys
 import time
 from collections.abc import Iterator
@@ -165,6 +166,19 @@ def load_link_splits(folder: str | Path) -> LinkSplits:
         meta=json.loads((folder / "meta.json").read_text()),
         cache_dir=folder,
     )
+
+
+def save_id_map(folder: str | Path, splits: LinkSplits) -> None:
+    """Write ``id_map.npy`` (raw node ID to node number, -1 if absent) into ``folder``.
+
+    Saved models carry it, so that serving can translate raw IDs.
+    """
+    target = Path(folder) / "id_map.npy"
+    cached = None if splits.cache_dir is None else Path(splits.cache_dir) / "id_map.npy"
+    if cached is not None and cached.is_file():
+        shutil.copyfile(cached, target)
+    elif splits.raw_ids is not None:
+        np.save(target, make_id_map(splits.raw_ids))
 
 
 def build_link_splits(cfg: DictConfig) -> LinkSplits:
