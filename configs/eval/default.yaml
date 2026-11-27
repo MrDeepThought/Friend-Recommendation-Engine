@@ -1,2 +1,7 @@
-# Placeholder: filled in by spec 04.
+# Evaluation protocols (spec 04).
 name: default
+protocols: [binary, ranking]
+hits_k: [1, 3, 10]
+lowdeg_threshold: 2              # "lowdeg" slice: min(deg_src, deg_dst) <= this
+select_metric: val/ranking/mrr   # model selection and early stopping
+results_file: ${paths.results}/fb_results.csv   # append-only
