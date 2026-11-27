@@ -102,7 +102,11 @@ class FeatureStore:
             self._node_enabled, self._anchor_params.n_anchors
         )
         self._registry = build_registry(self._graph_params.svd_k)
-        self.link_feature_names = [f.name for f in self._registry.select(list(link["features"]))]
+        listed = [f.name for f in self._registry.select(list(link["features"]))]
+        excluded = set(link.get("exclude", []))
+        if unlisted := excluded - set(listed):
+            raise ValueError(f"Excluded link features aren't listed: {sorted(unlisted)}")
+        self.link_feature_names = [name for name in listed if name not in excluded]
 
         # Runtime settings don't change any value, so they aren't part of the key.
         keyed = {"node": node, "link": link}

@@ -45,6 +45,7 @@ from scipy.stats import spearmanr
 from fblp.config import load_cfg
 from fblp.data.build import build_link_splits
 from fblp.features import build as feature_build
+from fblp.features import link as link_module
 from fblp.features import store as store_module
 from fblp.features.graph_ops import (
     GraphParams,
@@ -703,6 +704,46 @@ def test_features_key(small):
         "node_features.katz.alpha=0.001",
     ):
         assert FeatureStore(make(override), splits).features_key != base, override
+
+
+@pytest.mark.parametrize(
+    ("preset", "config", "has_ppr"),
+    [
+        ("fb_tiny", "link_default", True),
+        ("fb_sample", "link_default", True),
+        ("fb_legacy_like", "link_large", False),
+        ("fb_full", "link_large", False),
+    ],
+)
+def test_ppr_is_left_out_of_the_large_presets(small, preset, config, has_ppr):
+    _, splits = small  # only the config matters here
+    cfg = load_cfg([f"data={preset}"])
+    assert cfg.link_features.name == config
+    assert "link_features" not in cfg.data  # the data cache key must not change
+    names = FeatureStore(cfg, splits).link_feature_names
+    default = list(load_cfg().link_features.features)
+    assert names == [n for n in default if has_ppr or n != "ppr_s_d"]
+
+
+def test_command_line_beats_the_presets_link_config():
+    cfg = load_cfg(["data=fb_full", "features@link_features=link_default"])
+    assert cfg.link_features.name == "link_default"
+
+
+def test_excluded_features_are_never_computed(small, monkeypatch):
+    make, splits = small
+    monkeypatch.setattr(link_module, "ppr_pairs", lambda *a, **k: pytest.fail("ran PPR"))
+    store = FeatureStore(make("features@link_features=link_large"), splits)
+    table = store.link_features("val", store.set_pairs("val_binary"), "val_binary")
+    assert table.shape[1] == 59 and "ppr_s_d" not in table
+    assert "ppr" not in store.meta["files"]["link_val_val_binary.parquet"]["seconds"]
+    assert store.features_key != FeatureStore(make(), splits).features_key
+
+
+def test_excluding_an_unlisted_feature_is_rejected(small):
+    make, splits = small
+    with pytest.raises(ValueError, match="aren't listed"):
+        FeatureStore(make("+link_features.exclude=[ppr]"), splits)
 
 
 def test_store_works_without_a_cache_folder(small):

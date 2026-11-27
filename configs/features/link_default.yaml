@@ -1,4 +1,5 @@
 # Link heuristics of a directed graph (spec 03, 4.2). Legacy column names are kept.
+# fb_legacy_like and fb_full use link_large, which is this list without ppr_s_d.
 name: link_default
 features:                 # columns, in order
   # degree

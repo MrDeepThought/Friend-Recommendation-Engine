@@ -1,0 +1,8 @@
+# link_default without ppr_s_d, for the full graph (fb_legacy_like, fb_full): one personalised
+# PageRank per distinct source takes about 8 h on fb_legacy_like and 64 h on fb_full (estimates).
+defaults:
+  - link_default
+  - _self_
+
+name: link_large
+exclude: [ppr_s_d]        # listed in link_default but not computed
