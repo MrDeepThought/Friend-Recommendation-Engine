@@ -51,6 +51,18 @@ def resolve_paths(cfg: DictConfig, root: Path | None = None) -> DictConfig:
     return cfg
 
 
+def seed_overrides(seed: int, data_seed: int) -> list[str]:
+    """Return overrides that change the model seed while keeping the data.
+
+    ``seed`` also drives the graph sample, the split and the ranking sets. Pinning those to
+    ``data_seed`` reuses the same data and cached features, so a rerun measures only what the
+    model seed changes: initialisation, batch order, walks, the parameter search and the draw
+    of training negatives.
+    """
+    data = ("seed", "graph_sample.seed", "split.seed", "ranking.seed")
+    return [f"seed={seed}", *(f"data.{name}={data_seed}" for name in data)]
+
+
 def load_cfg(overrides: list[str] | None = None) -> DictConfig:
     """Compose ``configs/config.yaml`` with Hydra overrides and absolute paths.
 

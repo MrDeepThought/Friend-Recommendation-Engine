@@ -298,6 +298,59 @@ def plot_feature_importance(
     return figure
 
 
+def plot_training_curves(histories: Mapping[str, pd.DataFrame]) -> Figure:
+    """Plot the training loss and the validation MRR of every epoch.
+
+    Args:
+        histories: ``{model label: history}``, from
+            :attr:`fblp.models.train_gnn.GNNResult.history`. At most eight. A dot marks each
+            model's best epoch, whose weights are kept.
+
+    Raises:
+        ValueError: On no histories or too many of them.
+    """
+    if not 0 < len(histories) <= len(SERIES_COLORS):
+        raise ValueError(f"Give 1 to {len(SERIES_COLORS)} histories, got {len(histories)}")
+    figure = Figure(figsize=(10, 4.2), layout="constrained")
+    panels = (("train/loss", "Training loss (BCE)"), ("val/ranking/mrr", "Validation ranking MRR"))
+    axes = figure.subplots(1, len(panels), squeeze=False)[0]
+    for ax, (column, title) in zip(axes, panels, strict=True):
+        for color, (name, history) in zip(SERIES_COLORS, histories.items(), strict=False):
+            ax.plot(history["epoch"], history[column], color=color, linewidth=1.8, label=name)
+            if column == "val/ranking/mrr":
+                best = history.loc[history[column].idxmax()]
+                ax.plot(best["epoch"], best[column], "o", color=color, markersize=6)
+        _style(ax, "y")
+        ax.set_title(title, color=_INK, fontsize=10)
+        ax.set_xlabel("Epoch", color=_MUTED)
+    handles, labels = axes[0].get_legend_handles_labels()
+    figure.legend(handles, labels, loc="outside lower center", ncols=2, frameon=False, fontsize=9)
+    return figure
+
+
+def plot_feature_histograms(table: pd.DataFrame, columns: Sequence[str]) -> Figure:
+    """Plot how a few features are distributed, one panel each, counts on a log scale.
+
+    Raises:
+        ValueError: On no columns.
+    """
+    if not len(columns):
+        raise ValueError("Give at least one column")
+    per_row = min(3, len(columns))
+    n_rows = -(-len(columns) // per_row)
+    figure = Figure(figsize=(3.4 * per_row, 2.6 * n_rows), layout="constrained")
+    axes = figure.subplots(n_rows, per_row, squeeze=False).ravel()
+    for ax, name in zip(axes, columns, strict=False):
+        ax.hist(table[name], bins=50, color=SERIES_COLORS[0])
+        ax.set_yscale("log")
+        _style(ax, "y")
+        ax.set_title(name, color=_INK, fontsize=10)
+    for ax in axes[len(columns) :]:
+        ax.set_axis_off()
+    figure.supylabel("Nodes", color=_MUTED, fontsize=10)
+    return figure
+
+
 def save_figure(figure: Figure, name: str, results_dir: str | Path) -> Path:
     """Save a figure as ``<results_dir>/figures/<name>.png`` and return the path.
 
