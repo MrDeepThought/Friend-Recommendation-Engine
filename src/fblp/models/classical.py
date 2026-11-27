@@ -1,11 +1,12 @@
-"""Random forest, XGBoost and MLP on link features (spec 05).
+"""Random forest, XGBoost and MLP on pair features (specs 05 and 06).
 
 The search tunes on the real validation split: every sampled parameter set is fitted on the
 balanced training pairs and compared on **validation ranking MRR** (a custom loop, because
 scikit-learn scorers can't see the ranking table). Nothing in this module reads test data;
 :class:`ClassicalScorer` featurises whatever split the evaluation protocols ask it for.
 
-The classifiers take plain feature matrices, so other pair features (spec 06) can reuse them.
+What describes a pair is a :class:`PairFeatures`. A feature store stands for the link
+heuristics; Node2Vec (spec 06) brings its own.
 """
 
 import logging
@@ -13,7 +14,7 @@ import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 import joblib
 import numpy as np
@@ -30,7 +31,7 @@ from sklearn.preprocessing import StandardScaler
 from fblp.data.negatives import draw_training_rows
 from fblp.data.split import LinkSplits
 from fblp.eval import metrics
-from fblp.features.store import FeatureStore
+from fblp.features.store import FeatureStore, set_pairs
 from fblp.utils.openmp import import_xgboost
 
 logger = logging.getLogger(__name__)
@@ -62,16 +63,55 @@ def feature_matrix(store: FeatureStore, split: str, pairs: np.ndarray, setname: 
     return table[store.link_feature_names].to_numpy(dtype=np.float64)
 
 
-def training_data(splits: LinkSplits, store: FeatureStore, seed: int) -> tuple[np.ndarray, ...]:
+class PairFeatures(Protocol):
+    """What describes a pair of nodes to a classifier."""
+
+    feature_names: list[str]
+
+    def matrix(
+        self, split: str, pairs: np.ndarray, setname: str, rows: np.ndarray | None = None
+    ) -> np.ndarray:
+        """Return one row of features per pair of the named set, on the split's graph.
+
+        With ``rows``, only those rows of the set are returned.
+        """
+        ...
+
+
+class HeuristicFeatures:
+    """The link heuristics of a feature store as :class:`PairFeatures`."""
+
+    def __init__(self, store: FeatureStore) -> None:
+        self.store = store
+        self.feature_names = store.link_feature_names
+
+    def matrix(
+        self, split: str, pairs: np.ndarray, setname: str, rows: np.ndarray | None = None
+    ) -> np.ndarray:
+        """Return the ``[P, K]`` heuristics of the set's pairs (or of its ``rows``)."""
+        if rows is None:
+            return feature_matrix(self.store, split, pairs, setname)
+        table = self.store.link_features(split, pairs, setname)
+        # Rows are chosen before the conversion, so the whole table isn't copied.
+        return table[self.feature_names].iloc[rows].to_numpy(dtype=np.float64)
+
+
+def as_pair_features(source: FeatureStore | PairFeatures) -> PairFeatures:
+    """Return ``source`` as pair features; a feature store gives its link heuristics."""
+    return HeuristicFeatures(source) if isinstance(source, FeatureStore) else source
+
+
+def training_data(
+    splits: LinkSplits, source: FeatureStore | PairFeatures, seed: int
+) -> tuple[np.ndarray, ...]:
     """Return features and labels of the balanced training set.
 
     The pairs are chosen by :func:`fblp.data.negatives.draw_training_rows`: every training
     positive and as many negatives from the fixed pool.
     """
     rows, labels = draw_training_rows(splits.train_pos.size(1), splits.train_neg_pool.size(1), seed)
-    pool = store.link_features("train", store.set_pairs("train_pool"), "train_pool")
-    # Rows are chosen before the conversion, so the whole pool isn't copied.
-    return pool[store.link_feature_names].iloc[rows].to_numpy(dtype=np.float64), labels
+    pool = set_pairs(splits, "train_pool")
+    return as_pair_features(source).matrix("train", pool, "train_pool", rows), labels
 
 
 @dataclass(frozen=True)
@@ -100,14 +140,15 @@ class ValidationData:
         return {SELECTION_METRIC: metrics.mrr(ranks), "val_auc": auc}
 
 
-def validation_data(splits: LinkSplits, store: FeatureStore) -> ValidationData:
+def validation_data(splits: LinkSplits, source: FeatureStore | PairFeatures) -> ValidationData:
     """Featurise the validation binary and ranking sets."""
+    features = as_pair_features(source)
     ranking = splits.ranking["val"]
     n_pos, n_neg = splits.val_pos.size(1), splits.val_neg.size(1)
     return ValidationData(
-        x_binary=feature_matrix(store, "val", store.set_pairs("val_binary"), "val_binary"),
+        x_binary=features.matrix("val", set_pairs(splits, "val_binary"), "val_binary"),
         y_binary=np.repeat(np.array([1, 0], dtype=np.int64), [n_pos, n_neg]),
-        x_rank=feature_matrix(store, "val", store.set_pairs("val_rank"), "val_rank"),
+        x_rank=features.matrix("val", set_pairs(splits, "val_rank"), "val_rank"),
         query_ids=ranking["query_id"].to_numpy(),
         rank_labels=ranking["label"].to_numpy(),
     )
@@ -187,17 +228,29 @@ class ClassicalScorer:
     """A fitted classifier as a :class:`fblp.eval.protocols.LinkScorer`.
 
     Args:
-        estimator: A model fitted on the store's link features, in their order.
-        store: Features pairs on the right split graph, using the cache.
+        estimator: A model fitted on these features, in their order.
+        source: Pair features, or a feature store for its link heuristics. Either features
+            pairs on the right split graph.
     """
 
-    def __init__(self, estimator: Any, store: FeatureStore) -> None:
+    def __init__(self, estimator: Any, source: FeatureStore | PairFeatures) -> None:
         self.estimator = estimator
-        self.store = store
+        self.features = as_pair_features(source)
 
     def score(self, split: str, pairs: np.ndarray, setname: str) -> np.ndarray:
         """Return one score per pair of the named set, higher meaning more likely an edge."""
-        return predict_scores(self.estimator, feature_matrix(self.store, split, pairs, setname))
+        return predict_scores(self.estimator, self.features.matrix(split, pairs, setname))
+
+    def query_scorer(
+        self, split: str, pairs: np.ndarray, setname: str
+    ) -> Callable[[np.ndarray], np.ndarray]:
+        """Prepare a set and return a function that scores any of its rows.
+
+        The features are ready when it returns, so timing the function measures the model
+        alone.
+        """
+        matrix = self.features.matrix(split, pairs, setname)
+        return lambda rows: predict_scores(self.estimator, matrix[rows])
 
 
 # --- search ----------------------------------------------------------------------
