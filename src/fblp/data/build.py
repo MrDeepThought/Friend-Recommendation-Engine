@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
+import pandas as pd
 from omegaconf import DictConfig, OmegaConf
 
 from fblp.config import load_cfg
@@ -193,6 +194,21 @@ def build_link_splits(cfg: DictConfig) -> LinkSplits:
         logger.info("Building %s into %s", cfg.data.name, folder)
         _build(cfg, folder, key)
     return load_link_splits(folder)
+
+
+def meta_tables(meta: dict[str, Any]) -> dict[str, pd.DataFrame]:
+    """Lay out the main parts of a split cache's ``meta.json`` as tables, for display.
+
+    Returns:
+        ``graph`` (full and sampled graph), ``sizes`` (edges per set), ``buckets`` (positives
+        per cold-start bucket) and ``ranking`` (queries and hard negatives per split).
+    """
+    return {
+        "graph": pd.DataFrame(meta["graph"]),
+        "sizes": pd.DataFrame({"edges": meta["sizes"]}),
+        "buckets": pd.DataFrame(meta["bucket_positives"]).T,
+        "ranking": pd.DataFrame(meta["ranking"]),
+    }
 
 
 def main(argv: list[str] | None = None) -> None:
