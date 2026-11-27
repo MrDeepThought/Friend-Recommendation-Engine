@@ -1,2 +1,12 @@
-# Placeholder: filled in by spec 02.
+# Full graph without label caps, for final runs.
+defaults:
+  - base/fb@_here_
+  - _self_
+
 name: fb_full
+graph_sample:
+  mode: none
+label_caps:
+  train_pos: null
+  val_pos: null
+  test_pos: null
