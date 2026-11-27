@@ -18,3 +18,5 @@ artifacts/
 # "data/" above matches at any depth, so re-include the source and config folders.
 !/configs/data/
 !/src/fblp/data/
+# Project instructions and specs are kept locally only.
+.claude/
