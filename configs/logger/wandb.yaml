@@ -1,2 +1,7 @@
-# Placeholder: filled in by spec 04.
+# Weights & Biases (spec 04).
 name: wandb
+wandb:
+  mode: online                  # online | offline | disabled; online without a login -> disabled
+  project: fb-link-prediction   # spec 07 uses ogb-collab
+  entity: null                  # null: the default entity of the login
+  share_machine_info: false     # true also sends host name, local paths, git and console output
