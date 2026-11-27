@@ -1,0 +1,14 @@
+# The legacy notebooks in Experiments/ are a frozen archive and are never linted.
+exclude: ^Experiments/
+
+repos:
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.17.6
+    hooks:
+      - id: ruff
+      - id: ruff-format
+  - repo: https://github.com/nbQA-dev/nbQA
+    rev: 1.10.0
+    hooks:
+      - id: nbqa-ruff
+        additional_dependencies: [ruff==0.17.6]
