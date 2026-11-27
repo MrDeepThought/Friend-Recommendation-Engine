@@ -7,11 +7,12 @@ import logging
 import sys
 import time
 
+import pandas as pd
 from omegaconf import DictConfig
 
 from fblp.config import load_cfg
 from fblp.data.build import build_link_splits
-from fblp.data.split import SPLITS
+from fblp.data.split import SPLITS, LinkSplits
 from fblp.features.link import cold_destination_report
 from fblp.features.store import SET_SPLITS, FeatureStore, constant_columns
 from fblp.utils.seed import seed_everything
@@ -41,6 +42,57 @@ def build_features(cfg: DictConfig) -> tuple[FeatureStore, dict[str, list[str]]]
         if names := constant_columns(table):
             constant[f"link_{setname}"] = names
     return store, constant
+
+
+def build_link_tables(store: FeatureStore) -> pd.DataFrame:
+    """Compute (or load) the link features of every cached pair set.
+
+    Returns:
+        One row per set: its split graph, size, the seconds this call took and the seconds the
+        computation took when the cached file was written.
+    """
+    rows = []
+    for setname, split in SET_SPLITS.items():
+        start = time.perf_counter()
+        table = store.link_features(split, store.set_pairs(setname), setname)
+        elapsed = time.perf_counter() - start
+        entry = store.meta["files"][f"link_{split}_{setname}.parquet"]
+        rows.append(
+            {
+                "set": setname,
+                "graph": f"{split}_mp",
+                "pairs": len(table),
+                "features": table.shape[1],
+                "seconds_now": round(elapsed, 2),
+                "seconds_computing": entry["total_seconds"],
+            }
+        )
+    return pd.DataFrame(rows).set_index("set")
+
+
+def leakage_table(splits: LinkSplits, seed: int) -> pd.DataFrame:
+    """Show :func:`fblp.features.link.cold_destination_report` as a table.
+
+    Training and test positives should have a similar share of destinations without followers
+    once the test graph is thinned to the training graph's density.
+    """
+    shares = cold_destination_report(
+        splits.train_mp,
+        splits.train_pos,
+        splits.test_mp,
+        splits.test_pos,
+        splits.num_nodes,
+        seed,
+    )
+    labels = {
+        "train": "train positives on train_mp",
+        "test": "test positives on test_mp",
+        "test_matched": "test positives on test_mp thinned to train_mp's size",
+    }
+    table = pd.DataFrame(
+        {"share with num_followers_d == 0": {labels[k]: v for k, v in shares.items()}}
+    )
+    return table
 
 
 def format_timings(store: FeatureStore) -> str:

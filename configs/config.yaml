@@ -16,3 +16,4 @@ paths:
   raw_edges: data/train.csv
   processed: data/processed
   results: results
+  artifacts: artifacts    # saved models, one folder per run_id

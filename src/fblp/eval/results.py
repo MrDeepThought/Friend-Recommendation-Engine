@@ -208,6 +208,37 @@ def load_results(path: str | Path | None = None) -> pd.DataFrame:
     return table
 
 
+def metric_table(rows: Sequence[Mapping[str, Any]], protocol: str) -> pd.DataFrame:
+    """Lay out the result rows of one protocol with one column per metric, for display.
+
+    Args:
+        rows: Result rows, with or without run context, holding one run per classifier.
+        protocol: ``"binary"`` or ``"ranking"``.
+
+    Returns:
+        Indexed by those of ``classifier``, ``split`` and ``bucket`` that the rows have, with
+        ``n`` first. Metrics a bucket doesn't have are NaN.
+
+    Raises:
+        ValueError: If no row belongs to the protocol.
+    """
+    table = pd.DataFrame(list(rows))
+    if table.empty or not (table["protocol"] == protocol).any():
+        raise ValueError(f"There are no {protocol} result rows")
+    table = table[table["protocol"] == protocol]
+    keys = [name for name in ("classifier", "split", "bucket") if name in table.columns]
+    wide = table.pivot(index=keys, columns="metric", values="value")
+    wide = wide[list(dict.fromkeys(table["metric"]))]  # in the order they were computed
+    wide.insert(0, "n", table.groupby(keys)["n"].max())
+    wide.columns.name = None
+    # Splits and buckets in their usual order rather than alphabetically.
+    orders = {"split": EVAL_SPLITS, "bucket": BINARY_BUCKETS}
+    positions = {name: {value: i for i, value in enumerate(v)} for name, v in orders.items()}
+    return wide.sort_index(
+        key=lambda level: level.map(positions[level.name]) if level.name in positions else level
+    )
+
+
 def pivot_results(
     protocol: str,
     metric: str,

@@ -10,6 +10,7 @@ local paths, git remote or console output.
 
 import logging
 import os
+import sys
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
@@ -142,6 +143,27 @@ def log_epoch(run: Any, epoch: int, metrics: Mapping[str, float]) -> None:
     """Log the losses and validation metrics of one epoch."""
     try:
         run.log({"epoch": epoch, **metrics})
+    except Exception as error:
+        logger.warning("W&B logging failed: %s", error)
+
+
+def show_progress(level: int = logging.INFO) -> None:
+    """Print the progress messages of ``fblp`` in a notebook, e.g. one line per trial."""
+    package = logging.getLogger("fblp")
+    package.setLevel(level)
+    if not any(getattr(h, "_fblp_progress", False) for h in package.handlers):
+        handler = logging.StreamHandler(sys.stdout)
+        handler.setFormatter(logging.Formatter("%(asctime)s %(message)s", "%H:%M:%S"))
+        handler._fblp_progress = True
+        package.addHandler(handler)
+        package.propagate = False  # otherwise a root handler prints every line twice
+
+
+def log_table(run: Any, name: str, table: pd.DataFrame) -> None:
+    """Add a table to a run. Columns that aren't numbers or booleans are logged as text."""
+    try:
+        text = table.select_dtypes(exclude=["number", "bool"]).columns
+        run.log({name: wandb.Table(dataframe=table.astype({c: str for c in text}))})
     except Exception as error:
         logger.warning("W&B logging failed: %s", error)
 
