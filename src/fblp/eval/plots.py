@@ -261,6 +261,43 @@ def plot_rank_histogram(ranks: Mapping[str, np.ndarray], n_candidates: int = 100
     return figure
 
 
+def plot_feature_importance(
+    table: pd.DataFrame, column: str, *, top_k: int = 20, title: str = ""
+) -> Figure:
+    """Plot the largest values of one importance column, largest on top.
+
+    Args:
+        table: A ``feature`` column plus importances, e.g. from
+            :func:`fblp.models.classical.importance_table`.
+        column: The importance to plot. If ``<column>_std`` exists, it is drawn as whiskers.
+        top_k: Number of features shown.
+        title: Figure title.
+
+    Raises:
+        ValueError: If the column holds no value.
+    """
+    top = table.dropna(subset=[column]).nlargest(top_k, column)
+    if top.empty:
+        raise ValueError(f"There are no {column} importances to plot")
+    figure = Figure(figsize=(8, 1.2 + 0.28 * len(top)), layout="constrained")
+    ax = figure.subplots()
+    spread = f"{column}_std"
+    ax.barh(
+        np.arange(len(top)),
+        top[column],
+        0.7,
+        color=SERIES_COLORS[0],
+        xerr=top[spread] if spread in top.columns else None,
+        error_kw={"ecolor": _INK, "elinewidth": 1, "capsize": 2},
+    )
+    ax.set_yticks(np.arange(len(top)), top["feature"])
+    ax.invert_yaxis()
+    _style(ax, "x")
+    ax.set_xlabel(column, color=_MUTED)
+    figure.suptitle(title or f"Top {len(top)} features by {column}", color=_INK, fontsize=11)
+    return figure
+
+
 def save_figure(figure: Figure, name: str, results_dir: str | Path) -> Path:
     """Save a figure as ``<results_dir>/figures/<name>.png`` and return the path.
 
