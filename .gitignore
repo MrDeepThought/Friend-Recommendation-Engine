@@ -1,3 +1,20 @@
 ._*
 data/
 train_woheader_sample.csv
+Research Papers/
+.venv/
+Notebook Updates/
+.DS_Store
+__pycache__/
+.ipynb_checkpoints/
+.pytest_cache/
+.ruff_cache/
+wandb/
+outputs/
+multirun/
+*.pt
+*.ckpt
+artifacts/
+# "data/" above matches at any depth, so re-include the source and config folders.
+!/configs/data/
+!/src/fblp/data/
