@@ -1,5 +1,8 @@
 """Spec 04: metrics against hand-computed values, protocols, results CSV, W&B and plots."""
 
+import json
+from pathlib import Path
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -414,6 +417,31 @@ def test_a_failing_wandb_start_does_not_crash(monkeypatch, no_wandb_env):
     assert calls[0]["group"] == "01_notebook"
     assert calls[0]["tags"] == ["graphsage", "H", "fb_sample", "extra"]
     assert calls[0]["config"]["seed"] == 42
+    private = calls[0]["settings"]
+    assert private.host == "hidden" and private.console == "off"
+    assert private.x_disable_meta and private.disable_git
+
+
+def test_the_logged_config_has_no_local_paths(repo_root):
+    outside = Path.home() / "elsewhere"
+    cfg = load_cfg([f"paths.processed={outside}"])
+    shared = wb.shareable_config(cfg)
+
+    assert shared["paths"]["root"] == "."
+    assert shared["paths"]["raw_edges"] == "data/train.csv"
+    assert shared["paths"]["processed"] == "~/elsewhere"
+    assert shared["eval"]["results_file"] == "results/fb_results.csv"
+    text = json.dumps(shared)
+    assert str(repo_root) not in text and str(Path.home()) not in text
+    assert cfg.paths.root == str(repo_root)  # the run's own config is untouched
+
+
+def test_machine_info_can_be_shared_on_request(monkeypatch, no_wandb_env):
+    calls = []
+    monkeypatch.setattr(wb.wandb, "init", lambda **kwargs: calls.append(kwargs))
+    wb.init_run(load_cfg(["logger.wandb.mode=disabled", "logger.wandb.share_machine_info=true"]))
+
+    assert "settings" not in calls[0]
 
 
 # --- plots ---------------------------------------------------------------------------

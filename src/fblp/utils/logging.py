@@ -2,20 +2,37 @@
 
 Logging never stops a run: without a login, or if W&B fails, it falls back to ``disabled``
 with a warning. Results are kept in the CSV either way.
+
+Local folder paths hold the user name, so the logged config only has shortened ones, and
+unless ``logger.wandb.share_machine_info`` is set, W&B doesn't record the machine name,
+local paths, git remote or console output.
 """
 
 import logging
 import os
 from collections.abc import Mapping, Sequence
+from pathlib import Path
 from typing import Any
 
 import pandas as pd
 import wandb
 from omegaconf import DictConfig, OmegaConf
 
+from fblp.config import find_repo_root
+
 logger = logging.getLogger(__name__)
 
 MODES = ("online", "offline", "disabled")
+# W&B settings that stop it recording details of the machine.
+_PRIVATE_SETTINGS = {
+    "host": "hidden",  # otherwise the machine's name, which often holds the owner's
+    "x_disable_meta": True,  # program and Python paths, working folder
+    "x_disable_machine_info": True,
+    "disable_git": True,  # the results rows already hold the commit
+    "disable_code": True,
+    "save_code": False,
+    "console": "off",  # printed warnings contain full paths
+}
 
 
 def _logged_in() -> bool:
@@ -47,6 +64,30 @@ def resolve_mode(mode: str) -> str:
     return mode
 
 
+def shareable_config(cfg: DictConfig) -> dict[str, Any]:
+    """Return the resolved config without local folder paths.
+
+    Paths inside the project become relative to it (the project folder itself becomes
+    ``"."``), and the home folder becomes ``~``.
+    """
+    # Longest first, in case one project folder lies inside another.
+    roots = sorted({str(find_repo_root()), str(cfg.paths.root)}, key=len, reverse=True)
+    prefixes = [(root, ".", "") for root in roots] + [(str(Path.home()), "~", "~" + os.sep)]
+
+    def shorten(value: Any) -> Any:
+        if isinstance(value, dict):
+            return {key: shorten(item) for key, item in value.items()}
+        if isinstance(value, list):
+            return [shorten(item) for item in value]
+        if isinstance(value, str):
+            for folder, alone, inside in prefixes:
+                if len(folder) > 1:  # never rewrite the filesystem root
+                    value = alone if value == folder else value.replace(folder + os.sep, inside)
+        return value
+
+    return shorten(OmegaConf.to_container(cfg, resolve=True))
+
+
 def init_run(
     cfg: DictConfig,
     tags: Sequence[str] | None = None,
@@ -57,7 +98,8 @@ def init_run(
     """Start a W&B run for a composed config.
 
     Args:
-        cfg: The config, logged in full. ``cfg.logger.wandb`` sets mode, project and entity.
+        cfg: The config, logged in full with shortened paths. ``cfg.logger.wandb`` sets
+            mode, project, entity and ``share_machine_info``.
         tags: Tags added to ``[model, "H" if use_heuristics, dataset]``.
         group: Run group, normally the notebook name.
         model: Model name for the tags; ``cfg.model.name`` if omitted.
@@ -74,12 +116,14 @@ def init_run(
     options = {
         "project": settings.project,
         "entity": settings.entity,
-        "config": OmegaConf.to_container(cfg, resolve=True),
+        "config": shareable_config(cfg),
         "group": group,
         "tags": list(dict.fromkeys(tag for tag in [*automatic, *(tags or [])] if tag)),
         "dir": cfg.paths.root,
         "reinit": "finish_previous",
     }
+    if not settings.share_machine_info:
+        options["settings"] = wandb.Settings(**_PRIVATE_SETTINGS)
     try:
         return wandb.init(mode=mode, **options)
     except Exception as error:
