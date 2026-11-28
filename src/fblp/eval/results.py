@@ -99,6 +99,29 @@ def git_info(root: Path | None = None) -> tuple[str, bool | None]:
         return "", None
 
 
+def dataset_name(cfg: DictConfig) -> str:
+    """Return the ``dataset`` column of a config's result rows.
+
+    It is the data config's name, with each OGB variant named after it (spec 07, 3.2):
+    ``+all`` (supervision on every training edge), ``+minyear<Y>``, ``+novalid`` (validation
+    edges not used at test time) and ``+attrsonly`` (no structural node features). Variants
+    therefore never supersede the main run in comparison tables.
+    """
+    name = cfg.data.name
+    if cfg.data.get("dataset") != "ogb":
+        return name
+    settings = cfg.data.ogb
+    if settings.train_supervision != "disjoint":
+        name += f"+{settings.train_supervision}"
+    if settings.min_year is not None:
+        name += f"+minyear{settings.min_year}"
+    if not settings.use_valid_as_input:
+        name += "+novalid"
+    if not cfg.node_features.get("structural", True):
+        name += "+attrsonly"
+    return name
+
+
 def run_context(
     cfg: DictConfig,
     *,
@@ -128,7 +151,7 @@ def run_context(
         "timestamp": datetime.now().astimezone().isoformat(timespec="seconds"),
         "git_sha": sha,
         "git_dirty": dirty,
-        "dataset": cfg.data.name,
+        "dataset": dataset_name(cfg),
         "data_key": data_key,
         "features_key": features_key,
         "model": model,
@@ -195,6 +218,35 @@ def append_results(rows: Sequence[Mapping[str, Any]], path: str | Path | None = 
     with path.open("a", newline="") as file:
         file.write(prefix + table.to_csv(index=False, header=new, lineterminator="\n"))
     return path
+
+
+def import_results(source: str | Path, path: str | Path) -> int:
+    """Append the runs of another results file that ``path`` doesn't hold yet.
+
+    For results made elsewhere, for example on Kaggle. Whole runs are added, told apart by
+    ``run_id``; rows already in ``path`` are never changed.
+
+    Args:
+        source: The results CSV to take runs from.
+        path: The results CSV to append to.
+
+    Returns:
+        The number of rows appended.
+
+    Raises:
+        FileNotFoundError: If there is no source file.
+        ValueError: If a file has other columns than the results schema.
+    """
+    if not Path(source).is_file():
+        raise FileNotFoundError(f"No results file at {source}")
+    incoming = load_results(source)
+    if tuple(incoming.columns) != COLUMNS:
+        raise ValueError(f"{source} has other columns than the results schema")
+    new = incoming[~incoming["run_id"].isin(load_results(path)["run_id"])]
+    if new.empty:
+        return 0
+    append_results(new.to_dict("records"), path)
+    return len(new)
 
 
 def load_results(path: str | Path | None = None) -> pd.DataFrame:

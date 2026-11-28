@@ -1,4 +1,5 @@
-"""Protocol B (binary, with cold-start buckets) and Protocol R (ranking), spec 04.
+"""Protocol B (binary, with cold-start buckets) and Protocol R (ranking), spec 04, and the
+official OGB protocol (spec 07).
 
 Every model is a :class:`LinkScorer`, so the protocols don't care what is behind it. The
 protocol runners return result rows without run context; add it with
@@ -17,10 +18,14 @@ import pandas as pd
 import torch
 
 from fblp.data.buckets import BUCKETS
+from fblp.data.negatives import contains, edge_keys, pair_keys
 from fblp.data.split import EVAL_SPLITS, LinkSplits
 from fblp.eval import metrics
 
-PROTOCOLS = ("binary", "ranking")
+PROTOCOLS = ("binary", "ranking", "ogb_official")
+# Validation metrics a model can be selected on, as "val/<protocol>/<metric>".
+RANKING_MRR = "val/ranking/mrr"
+_OFFICIAL_HITS = "val/ogb_official/hits@"
 # The slices of Protocol B. "lowdeg" overlaps the others.
 BINARY_BUCKETS = ("all", *BUCKETS, "lowdeg")
 
@@ -109,7 +114,8 @@ def binary_scores(
         buckets: The split's bucket table; taken from ``splits`` if omitted.
 
     Returns:
-        Labels and scores, in the order positives then negatives.
+        Labels and scores, in the order positives then negatives. Pairs the binary protocol
+        leaves out (see :func:`binary_included`) are still here.
 
     Raises:
         ValueError: If the table belongs to another set, or the scores are malformed.
@@ -119,6 +125,17 @@ def binary_scores(
     table = splits.buckets[setname] if buckets is None else buckets
     _check_binary_table(table, split, splits)
     return table["label"].to_numpy(dtype=np.int64), _score(scorer, split, table, "dst", setname)
+
+
+def binary_included(table: pd.DataFrame) -> np.ndarray:
+    """Return the rows of a binary bucket table that Protocol B measures.
+
+    Every row, except those a table marks ``excluded``: on OGB, the official negatives that
+    are known edges or self-loops (spec 07, 3.5).
+    """
+    if "excluded" not in table:
+        return np.ones(len(table), dtype=bool)
+    return ~table["excluded"].to_numpy(dtype=bool)
 
 
 def bucket_masks(table: pd.DataFrame, lowdeg_threshold: int) -> dict[str, np.ndarray]:
@@ -164,13 +181,17 @@ def evaluate_binary(
         ``roc_auc_ci_high``. ``n`` is the number of pairs in the bucket.
     """
     labels, scores = binary_scores(scorer, split, splits, buckets)
+    included = binary_included(buckets)
     if split == "val":
-        threshold = metrics.best_f1_threshold(labels, scores)
+        threshold = metrics.best_f1_threshold(labels[included], scores[included])
     else:
-        threshold = metrics.best_f1_threshold(*binary_scores(scorer, "val", splits))
+        val_labels, val_scores = binary_scores(scorer, "val", splits)
+        kept = binary_included(splits.buckets["val_binary"])
+        threshold = metrics.best_f1_threshold(val_labels[kept], val_scores[kept])
 
     rows = []
     for bucket, mask in bucket_masks(buckets, lowdeg_threshold).items():
+        mask = mask & included
         y, s = labels[mask], scores[mask]
         values = {
             "roc_auc": metrics.roc_auc(y, s),
@@ -181,7 +202,7 @@ def evaluate_binary(
         if len(y) < ci.below_n:
             bounds = metrics.roc_auc_interval(y, s, ci.n_boot, ci.level, ci.seed)
             rows += _interval_rows(split, "binary", bucket, "roc_auc", bounds, len(y))
-    rows.append(_row(split, "binary", "all", "threshold", threshold, len(labels)))
+    rows.append(_row(split, "binary", "all", "threshold", threshold, int(included.sum())))
     return rows
 
 
@@ -259,6 +280,116 @@ def evaluate_ranking(
     return rows
 
 
+# --- the official OGB protocol ---------------------------------------------------
+
+
+def official_hits(
+    positives: np.ndarray, negatives: np.ndarray, hits_k: Sequence[int], name: str = "ogbl-collab"
+) -> dict[int, float]:
+    """Return OGB's Hits@K: the share of positives scored above the K-th best negative.
+
+    Every positive is compared with the same negatives, and a tie with the K-th negative
+    counts against the model. The computation is ``ogb.linkproppred.Evaluator``'s.
+
+    Args:
+        positives, negatives: ``[P]`` and ``[M]`` scores.
+        hits_k: The ``K`` values.
+        name: The OGB dataset whose evaluator is used.
+    """
+    from ogb.linkproppred import Evaluator  # imported here: only the OGB runs need it
+
+    evaluator = Evaluator(name=name)
+    inputs = {"y_pred_pos": np.asarray(positives), "y_pred_neg": np.asarray(negatives)}
+    values = {}
+    for k in hits_k:
+        evaluator.K = int(k)
+        values[int(k)] = float(evaluator.eval(inputs)[f"hits@{int(k)}"])
+    return values
+
+
+def evaluate_ogb_official(
+    scorer: LinkScorer,
+    split: str,
+    splits: LinkSplits,
+    *,
+    hits_k: Sequence[int] = (20, 50, 100),
+    name: str = "ogbl-collab",
+) -> list[dict[str, Any]]:
+    """Run the official OGB protocol on one split: Hits@K against its official negatives.
+
+    The negatives are the official set, unchanged.
+
+    Returns:
+        One row per ``K``, bucket ``all``; ``n`` is the number of positives.
+    """
+    labels, scores = binary_scores(scorer, split, splits)
+    positives, negatives = scores[labels == 1], scores[labels == 0]
+    values = official_hits(positives, negatives, hits_k, name)
+    return [
+        _row(split, "ogb_official", "all", f"hits@{k}", value, len(positives))
+        for k, value in values.items()
+    ]
+
+
+def connected_report(
+    splits: LinkSplits, hits_k: Sequence[int] = (20, 50, 100), name: str = "ogbl-collab"
+) -> pd.DataFrame:
+    """Show how often evaluation pairs are already edges of the graph they are scored on.
+
+    On a time split a pair can collaborate again, so a positive may already be connected.
+    ``hits@K`` is what the single bit "already connected" scores in the official protocol, a
+    floor to read model results against.
+
+    Returns:
+        Per split: positives, negatives, the connected ones of each and their shares, and the
+        Hits@K of that bit.
+    """
+    rows = {}
+    for split in EVAL_SPLITS:
+        graph = edge_keys(splits.mp(split), splits.num_nodes)
+        found = {}
+        for kind, pairs in (("pos", splits.pos(split)), ("neg", splits.neg(split))):
+            found[kind] = contains(graph, pair_keys(*pairs.numpy(), splits.num_nodes))
+        record: dict[str, float | int] = {}
+        for kind, mask in found.items():
+            record[f"n_{kind}"] = len(mask)
+            record[f"{kind}_connected"] = int(mask.sum())
+            record[f"{kind}_connected_share"] = float(mask.mean())
+        bit = official_hits(found["pos"].astype(float), found["neg"].astype(float), hits_k, name)
+        record |= {f"hits@{k} of 'connected'": value for k, value in bit.items()}
+        rows[split] = record
+    return pd.DataFrame(rows)
+
+
+# --- selection -------------------------------------------------------------------
+
+
+def selection_k(select_metric: str) -> int | None:
+    """Return the ``K`` of a Hits@K selection metric, or ``None`` for ranking MRR.
+
+    Raises:
+        ValueError: If models can't be selected on the metric.
+    """
+    if select_metric == RANKING_MRR:
+        return None
+    k = select_metric.removeprefix(_OFFICIAL_HITS)
+    if k != select_metric and k.isdigit() and int(k) > 0:
+        return int(k)
+    raise ValueError(
+        f"Models are selected on {RANKING_MRR} or {_OFFICIAL_HITS}<K>, not on "
+        f"eval.select_metric={select_metric}"
+    )
+
+
+def selection_value(scorer: LinkScorer, splits: LinkSplits, eval_cfg: Any) -> float:
+    """Return the validation value of ``eval_cfg.select_metric`` for a model."""
+    k = selection_k(eval_cfg["select_metric"])
+    if k is None:
+        return metrics.mrr(ranking_ranks(scorer, "val", splits.ranking["val"])["all"])
+    rows = evaluate_ogb_official(scorer, "val", splits, hits_k=[k], name=eval_cfg["ogb"]["name"])
+    return rows[0]["value"]
+
+
 def evaluate(
     scorer: LinkScorer, split: str, splits: LinkSplits, eval_cfg: Any
 ) -> list[dict[str, Any]]:
@@ -282,6 +413,9 @@ def evaluate(
             lowdeg_threshold=eval_cfg["lowdeg_threshold"],
             ci=ci,
         )
+    if "ogb_official" in chosen:
+        ogb = eval_cfg["ogb"]
+        rows += evaluate_ogb_official(scorer, split, splits, hits_k=ogb["hits_k"], name=ogb["name"])
     if "ranking" in chosen:
         ranking = splits.ranking[split]
         rows += evaluate_ranking(scorer, split, ranking, hits_k=eval_cfg["hits_k"], ci=ci)
