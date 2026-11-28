@@ -133,6 +133,14 @@ class GNNScorer:
         """Forget the embeddings, after the weights have changed."""
         self._embeddings.clear()
 
+    def with_embeddings(self, split: str, z: Tensor) -> "GNNScorer":
+        """Use embeddings computed elsewhere for a split (a serving bundle stores them).
+
+        Such a scorer needs no splits. Returns the scorer.
+        """
+        self._embeddings[split] = z
+        return self
+
     @torch.no_grad()
     def embeddings(self, split: str) -> Tensor:
         """Return the ``[N, H]`` embeddings of a split's graph, on the model's device."""
