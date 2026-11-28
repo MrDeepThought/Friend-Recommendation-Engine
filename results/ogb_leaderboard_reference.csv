@@ -1,0 +1,13 @@
+rank,method,test_hits50,test_std,valid_hits50,valid_std,params,submitted,n_entries,source,retrieved
+1,HyperFusion,0.7129,0.0018,0.7385,0.0099,"1,064,446,212","Feb 24, 2024",31,https://ogb.stanford.edu/docs/leader_linkprop/,2026-11-28
+8,Refined-GAE,0.6816,0.0041,1.0000,0.0000,"126,669,825","Nov 23, 2024",31,https://ogb.stanford.edu/docs/leader_linkprop/,2026-11-28
+14,Adamic Adar+Edge Proposal Set,0.6548,0.0000,0.9735,0.0000,0,"Jul 13, 2021",31,https://ogb.stanford.edu/docs/leader_linkprop/,2026-11-28
+16,Adamic Adar,0.6417,0.0000,0.6349,0.0000,0,"Feb 12, 2021",31,https://ogb.stanford.edu/docs/leader_linkprop/,2026-11-28
+17,Common Neighbor,0.6137,0.0000,0.6036,0.0000,0,"Feb 12, 2021",31,https://ogb.stanford.edu/docs/leader_linkprop/,2026-11-28
+19,GraphSAGE (val as input),0.5463,0.0112,0.5688,0.0077,"460,289","Oct 19, 2020",31,https://ogb.stanford.edu/docs/leader_linkprop/,2026-11-28
+23,LRGA + GCN,0.5221,0.0072,0.6088,0.0059,"1,069,489","Aug 5, 2020",31,https://ogb.stanford.edu/docs/leader_linkprop/,2026-11-28
+26,Node2vec,0.4888,0.0054,0.5703,0.0052,"30,322,945","Jun 22, 2020",31,https://ogb.stanford.edu/docs/leader_linkprop/,2026-11-28
+27,GraphSAGE,0.4810,0.0081,0.5688,0.0077,"460,289","Jun 24, 2020",31,https://ogb.stanford.edu/docs/leader_linkprop/,2026-11-28
+28,GCN (val as input),0.4714,0.0145,0.5263,0.0115,"296,449","Oct 19, 2020",31,https://ogb.stanford.edu/docs/leader_linkprop/,2026-11-28
+29,GCN,0.4475,0.0107,0.5263,0.0115,"296,449","Jun 24, 2020",31,https://ogb.stanford.edu/docs/leader_linkprop/,2026-11-28
+30,Matrix Factorization,0.3886,0.0029,0.4896,0.0029,"60,514,049","Jun 22, 2020",31,https://ogb.stanford.edu/docs/leader_linkprop/,2026-11-28
