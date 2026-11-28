@@ -314,6 +314,7 @@ def ppr_pairs(
     batch_size: int = 64,
     n_threads: int | None = None,
     memory_budget_gb: float = 4.0,
+    transition: tuple[sp.csr_array, np.ndarray] | None = None,
 ) -> np.ndarray:
     """Return the personalised PageRank of ``dst[i]`` seen from ``src[i]`` for every pair.
 
@@ -329,6 +330,8 @@ def ppr_pairs(
         n_threads: Batches computed in parallel; ``None`` picks a number that fits the
             cores and ``memory_budget_gb``.
         memory_budget_gb: Memory limit for the automatic thread count.
+        transition: ``transition_matrix(adj, np.float32)``, if the caller keeps it; it is
+            computed here otherwise.
 
     Returns:
         ``[P]`` float32 scores.
@@ -340,7 +343,7 @@ def ppr_pairs(
     active = np.flatnonzero(moving)
     if active.size == 0:
         return result
-    walk, dangling = transition_matrix(adj, np.float32)
+    walk, dangling = transition or transition_matrix(adj, np.float32)
 
     def task(batch: tuple[np.ndarray, np.ndarray, np.ndarray]) -> None:
         sources, members, column = batch
@@ -520,3 +523,40 @@ class SplitGraph:
     def weak_component(self) -> np.ndarray:
         """Weakly connected component label of every node."""
         return connected_components(self.adj, directed=True, connection="weak")[1]
+
+    @cached_property
+    def walk_float32(self) -> tuple[sp.csr_array, np.ndarray]:
+        """The float32 random-walk matrix and dangling mask of personalised PageRank."""
+        return transition_matrix(self.adj, np.float32)
+
+    # --- saved scores ----------------------------------------------------------------
+
+    def node_scores(self) -> dict[str, np.ndarray]:
+        """Return the node-level results that are costly to compute, as plain arrays.
+
+        A serving bundle stores them, so that a request does only the pairwise work.
+        """
+        katz, alpha = self._katz_result
+        hubs, authorities = self._hits
+        left, values, right = self.svd
+        return {
+            "pagerank": self.pagerank,
+            "katz_unnormalised": katz,
+            "katz_alpha": np.array(alpha),
+            "hubs": hubs,
+            "authorities": authorities,
+            "svd_u": left,
+            "svd_s": values,
+            "svd_v": right,
+            "weak_component": self.weak_component,
+        }
+
+    def set_node_scores(self, scores: dict[str, np.ndarray]) -> None:
+        """Use results returned by :meth:`node_scores` for the same graph, without computing."""
+        self.__dict__.update(
+            pagerank=scores["pagerank"],
+            _katz_result=(scores["katz_unnormalised"], float(scores["katz_alpha"])),
+            _hits=(scores["hubs"], scores["authorities"]),
+            svd=(scores["svd_u"], scores["svd_s"], scores["svd_v"]),
+            weak_component=scores["weak_component"],
+        )

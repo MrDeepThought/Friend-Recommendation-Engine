@@ -33,6 +33,14 @@ dependencies = [
 node2vec = [
     "gensim>=4.4",
 ]
+serve = [
+    "fastapi>=0.165.0",
+    "pydantic>=2",
+    "uvicorn[standard]>=0.54.0",
+]
+ann = [
+    "faiss-cpu>=1.16.0",
+]
 
 [build-system]
 requires = ["hatchling"]
@@ -43,6 +51,9 @@ packages = ["src/fblp"]
 
 [tool.uv]
 package = true
+# XGBoost's Linux wheel asks for NVIDIA's multi-GPU library (hundreds of MB), which nothing
+# here uses: leave it out.
+override-dependencies = ["nvidia-nccl-cu13 ; sys_platform == 'never'"]
 
 # PyG extension wheels are published per torch version, outside PyPI.
 # Keep the torch version in this URL in step with the torch pin above.
@@ -52,8 +63,16 @@ url = "https://data.pyg.org/whl/torch-2.14.0+cpu.html"
 format = "flat"
 explicit = true
 
+# CPU-only torch on Linux, so that the API image (docker/api.Dockerfile) stays small. macOS
+# takes torch from PyPI, and pip (as used on Kaggle) ignores these sources.
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
 [tool.uv.sources]
 pyg-lib = { index = "pyg" }
+torch = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
 
 [tool.ruff]
 line-length = 100
@@ -73,9 +92,12 @@ markers = [
 
 [dependency-groups]
 dev = [
+    "fastapi>=0.165.0",
     "gensim>=4.4",
+    "httpx>=0.28.1",
     "nbqa>=1.10.0",
     "pre-commit>=4.7.0",
     "pytest>=9.2.0",
     "ruff>=0.17.6",
+    "uvicorn[standard]>=0.54.0",
 ]

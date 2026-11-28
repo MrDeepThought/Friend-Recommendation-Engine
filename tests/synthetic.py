@@ -23,12 +23,15 @@ def random_edges(num_nodes: int, num_edges: int, seed: int = 0) -> list[tuple[in
     return sorted(chosen)
 
 
-def config_factory(root: Path):
-    """Return ``make(*overrides, model=...)`` composing configs for a graph under ``root``."""
+def config_factory(root: Path, pendants: int = 0):
+    """Return ``make(*overrides, model=...)`` composing configs for a graph under ``root``.
+
+    ``pendants`` extra nodes each follow one other node and have no other edge, so some of
+    them have no edge at all in a message-passing graph.
+    """
     raw = root / "edges.csv"
-    pd.DataFrame(random_edges(300, 2500), columns=["source_node", "destination_node"]).to_csv(
-        raw, index=False
-    )
+    edges = random_edges(300, 2500) + [(300 + i, i) for i in range(pendants)]
+    pd.DataFrame(edges, columns=["source_node", "destination_node"]).to_csv(raw, index=False)
 
     def make(*overrides: str, model: str = "heuristic"):
         return load_cfg(
