@@ -1,10 +1,15 @@
-# Allow only what the API image is built from, so that no data, bundle, checkpoint, secret
-# or notebook can end up in it.
+# Allow only what the images are built from, so that no data, bundle, checkpoint, secret
+# or notebook can end up in one. docker/api.Dockerfile copies only src/.
 *
 !pyproject.toml
 !uv.lock
 !src
+!app
+!results
+!.streamlit/config.toml
 **/__pycache__
 **/*.pyc
 **/.DS_Store
 **/._*
+**/.env
+**/secrets.toml
