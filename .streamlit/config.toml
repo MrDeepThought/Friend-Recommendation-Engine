@@ -1,0 +1,15 @@
+[theme]
+base = "light"
+primaryColor = "#0072B2"
+backgroundColor = "#FFFFFF"
+textColor = "#262730"
+
+[browser]
+gatherUsageStats = false
+
+[server]
+headless = true
+maxUploadSize = 1          # MB; the app has no upload widget
+
+[client]
+toolbarMode = "minimal"

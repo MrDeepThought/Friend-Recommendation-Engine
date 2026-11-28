@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 270" font-family="sans-serif">
+<rect width="760" height="270" fill="#FFFFFF"/>
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#555555"/></marker></defs>
+<rect x="20" y="40" width="150" height="70" rx="8" fill="#EAF3F9" stroke="#0072B2"/>
+<text x="95.0" y="70" text-anchor="middle" font-size="14" font-weight="bold" fill="#1B1B1B">Follower graph</text>
+<text x="95.0" y="92" text-anchor="middle" font-size="11" fill="#333333">directed edges</text>
+<rect x="210" y="40" width="150" height="70" rx="8" fill="#EAF3F9" stroke="#0072B2"/>
+<text x="285.0" y="70" text-anchor="middle" font-size="14" font-weight="bold" fill="#1B1B1B">Leakage-safe split</text>
+<text x="285.0" y="92" text-anchor="middle" font-size="11" fill="#333333">train / val / test</text>
+<rect x="400" y="40" width="150" height="70" rx="8" fill="#EAF3F9" stroke="#0072B2"/>
+<text x="475.0" y="70" text-anchor="middle" font-size="14" font-weight="bold" fill="#1B1B1B">Models</text>
+<text x="475.0" y="92" text-anchor="middle" font-size="11" fill="#333333">heuristics, Node2Vec, GNN</text>
+<rect x="590" y="40" width="150" height="70" rx="8" fill="#EAF3F9" stroke="#0072B2"/>
+<text x="665.0" y="70" text-anchor="middle" font-size="14" font-weight="bold" fill="#1B1B1B">Serving bundle</text>
+<text x="665.0" y="92" text-anchor="middle" font-size="11" fill="#333333">model + graph</text>
+<rect x="590" y="170" width="150" height="70" rx="8" fill="#EAF3F9" stroke="#0072B2"/>
+<text x="665.0" y="200" text-anchor="middle" font-size="14" font-weight="bold" fill="#1B1B1B">Engine</text>
+<text x="665.0" y="222" text-anchor="middle" font-size="11" fill="#333333">candidates, re-ranking</text>
+<rect x="400" y="170" width="150" height="70" rx="8" fill="#EAF3F9" stroke="#0072B2"/>
+<text x="475.0" y="200" text-anchor="middle" font-size="14" font-weight="bold" fill="#1B1B1B">FastAPI</text>
+<text x="475.0" y="222" text-anchor="middle" font-size="11" fill="#333333">or in-process</text>
+<rect x="210" y="170" width="150" height="70" rx="8" fill="#EAF3F9" stroke="#0072B2"/>
+<text x="285.0" y="200" text-anchor="middle" font-size="14" font-weight="bold" fill="#1B1B1B">This app</text>
+<text x="285.0" y="222" text-anchor="middle" font-size="11" fill="#333333">graph and tables</text>
+<line x1="170" y1="75" x2="208" y2="75" stroke="#555555" stroke-width="2" marker-end="url(#a)"/>
+<line x1="360" y1="75" x2="398" y2="75" stroke="#555555" stroke-width="2" marker-end="url(#a)"/>
+<line x1="550" y1="75" x2="588" y2="75" stroke="#555555" stroke-width="2" marker-end="url(#a)"/>
+<line x1="665" y1="110" x2="665" y2="168" stroke="#555555" stroke-width="2" marker-end="url(#a)"/>
+<line x1="590" y1="205" x2="552" y2="205" stroke="#555555" stroke-width="2" marker-end="url(#a)"/>
+<line x1="400" y1="205" x2="362" y2="205" stroke="#555555" stroke-width="2" marker-end="url(#a)"/>
+<text x="20" y="22" font-size="12" fill="#333333">Offline: training and evaluation</text>
+<text x="210" y="262" font-size="12" fill="#333333">Online: one request</text>
+</svg>
