@@ -350,9 +350,18 @@ class Node2VecFeatures:
     Args:
         z: ``[N, D]`` node embeddings.
         store: Adds the cached link heuristics of a feature store; ``None`` for none.
+        directed: ``False`` for an undirected graph: every pair is described with its lower
+            node ID first, as the feature store does (spec 07, 3.3).
     """
 
-    def __init__(self, z: torch.Tensor | np.ndarray, store: FeatureStore | None = None) -> None:
+    def __init__(
+        self,
+        z: torch.Tensor | np.ndarray,
+        store: FeatureStore | None = None,
+        *,
+        directed: bool = True,
+    ) -> None:
+        self.directed = directed
         self.z = np.asarray(z, dtype=np.float32)
         self.store = store
         dim = self.z.shape[1]
@@ -374,6 +383,8 @@ class Node2VecFeatures:
             raise ValueError(f"Set {setname!r} belongs to {set_split(setname)!r}, not {split!r}")
         pairs = np.asarray(pairs)
         chosen = pairs if rows is None else pairs[rows]
+        if not self.directed:
+            chosen = np.sort(chosen, axis=1)
         source, destination = self.z[chosen[:, 0]], self.z[chosen[:, 1]]
         parts = [source, destination, source * destination]
         if self.store is not None:

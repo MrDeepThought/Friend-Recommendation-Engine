@@ -94,12 +94,19 @@ class FeatureStore:
     mean and standard deviation, the anchor nodes, the orientation of the singular vectors
     and the starting Katz ``alpha``.
 
+    Undirected splits (spec 07) take only features that ignore direction, and every pair is
+    oriented lower node ID first before featurising, so that a pair and its reverse are
+    described alike. With ``node_features.attributes`` the dataset's own node features, as
+    given, come before the structural ones; ``node_features.structural=false`` leaves those
+    out.
+
     Args:
         cfg: A composed config with ``node_features`` and ``link_features``.
         splits: The splits to featurise. Without ``splits.cache_dir`` nothing is written.
 
     Raises:
-        ValueError: If the config names an unknown feature.
+        ValueError: If the config names an unknown feature, asks for node attributes the
+            dataset doesn't have, or lists a directed feature for undirected splits.
     """
 
     def __init__(self, cfg: DictConfig, splits: LinkSplits) -> None:
@@ -127,15 +134,30 @@ class FeatureStore:
             **runtime,
         )
         self._node_enabled = list(node["features"])
-        self.node_feature_names = node_feature_names(
-            self._node_enabled, self._anchor_params.n_anchors
-        )
+        self._attributes = bool(node.get("attributes", False))
+        self._structural = bool(node.get("structural", True))
+        if not (self._attributes or self._structural):
+            raise ValueError("The node features need attributes, structural features or both")
+        if self._attributes and splits.node_attr is None:
+            raise ValueError("node_features.attributes needs a dataset with node features")
+        n_attributes = splits.node_attr.size(1) if self._attributes else 0
+        self.node_feature_names = [f"attr_{i}" for i in range(1, n_attributes + 1)]
+        if self._structural:
+            self.node_feature_names += node_feature_names(
+                self._node_enabled, self._anchor_params.n_anchors
+            )
         self._registry = build_registry(self._graph_params.svd_k)
         listed = [f.name for f in self._registry.select(list(link["features"]))]
         excluded = set(link.get("exclude", []))
         if unlisted := excluded - set(listed):
             raise ValueError(f"Excluded link features aren't listed: {sorted(unlisted)}")
         self.link_feature_names = [name for name in listed if name not in excluded]
+        if not splits.directed:
+            if directed := [n for n in self.link_feature_names if self._registry[n].directed_only]:
+                raise ValueError(
+                    f"These link features need a directed graph: {directed}; "
+                    "use features@link_features=link_undirected"
+                )
 
         # Runtime settings don't change any value, so they aren't part of the key.
         keyed = {"node": node, "link": link}
@@ -146,6 +168,7 @@ class FeatureStore:
 
         self._graphs: dict[str, SplitGraph] = {}
         self._nodes: dict[str, dict[str, Any]] = {}
+        self._inputs: dict[str, torch.Tensor] = {}
         self.meta = self._load_meta(keyed)
 
     # --- metadata ----------------------------------------------------------------
@@ -208,21 +231,35 @@ class FeatureStore:
     # --- node features -----------------------------------------------------------
 
     def node_features(self, split: str) -> torch.Tensor:
-        """Return the ``[N, F]`` node features of a split, standardised with train statistics.
+        """Return the ``[N, F]`` node features of a split.
 
-        Columns follow ``node_feature_names``.
+        Structural features are standardised with train statistics; the dataset's own
+        attributes, if used, are as given. Columns follow ``node_feature_names``.
 
         Args:
             split: ``"train"``, ``"val"`` or ``"test"``.
         """
-        return self._node_payload(split)["x"]
+        if not self._attributes:
+            return self._node_payload(split)["x"]
+        if split not in SPLITS:
+            raise ValueError(f"Unknown split {split!r}; use one of {SPLITS}")
+        if split not in self._inputs:
+            parts = [self.splits.node_attr.float()]
+            if self._structural:
+                parts.append(self._node_payload(split)["x"])
+            self._inputs[split] = torch.cat(parts, dim=1)
+        return self._inputs[split]
 
     def node_statistics(self) -> dict[str, torch.Tensor]:
         """Return what standardises the node features of any graph, taken from training.
 
-        ``mean`` and ``std`` per feature and the ``anchors`` of the anchor PageRank. A saved
-        model needs them to featurise new graphs.
+        ``mean`` and ``std`` per structural feature and the ``anchors`` of the anchor
+        PageRank, all empty without structural features. A saved model needs them to
+        featurise new graphs.
         """
+        if not self._structural:
+            empty = torch.empty(0, dtype=torch.float64)
+            return {"mean": empty, "std": empty, "anchors": torch.empty(0, dtype=torch.int64)}
         payload = self._node_payload("train")
         return {name: payload[name] for name in ("mean", "std", "anchors")}
 
@@ -259,7 +296,7 @@ class FeatureStore:
             "mean": mean,
             "std": std,
             "anchors": torch.from_numpy(np.array(anchors, dtype=np.int64)),
-            "names": self.node_feature_names,
+            "names": node_feature_names(self._node_enabled, self._anchor_params.n_anchors),
         }
         total = round(time.perf_counter() - start, 3)
         if self.folder is not None:
@@ -289,12 +326,21 @@ class FeatureStore:
             setname: The set the pairs belong to; it must be one of this split's sets.
 
         Raises:
-            ValueError: If the set doesn't belong to the split, or the pairs are malformed.
+            ValueError: If the set doesn't belong to the split, the pairs are malformed, or
+                the training positives are part of the training graph
+                (``data.ogb.train_supervision=all``).
         """
         if set_split(setname) != split:
             # Featurising a set on another split's graph would leak edges.
             raise ValueError(f"Set {setname!r} belongs to {SET_SPLITS[setname]!r}, not {split!r}")
+        if split == "train" and self.splits.supervision == "all":
+            raise ValueError(
+                "The training positives are in train_mp (train_supervision=all), so link "
+                "features computed on it would leak them"
+            )
         pairs = as_pair_array(pairs, self.splits.num_nodes)
+        if not self.splits.directed:
+            pairs = np.sort(pairs, axis=1)  # one description per unordered pair
         digest = _digest(pairs)
         filename = f"link_{split}_{setname}.parquet"
         path = self._cached(filename)

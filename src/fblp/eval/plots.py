@@ -156,6 +156,57 @@ def plot_mrr_comparison(results: pd.DataFrame, *, split: str = "test") -> Figure
     return figure
 
 
+def plot_official_hits(results: pd.DataFrame, *, split: str = "test", k: int = 50) -> Figure:
+    """Plot the official OGB Hits@K per model, without and with link heuristics.
+
+    Args:
+        results: A results table holding one data split and seed.
+        split: ``"val"`` or ``"test"``.
+        k: Which Hits@K.
+
+    Raises:
+        ValueError: If there is nothing to plot, or several data splits or seeds.
+    """
+    table = _comparison(results, "ogb_official", f"hits@{k}", "all", split)
+    if table.empty:
+        raise ValueError(f"No {split} official Hits@{k} rows to plot")
+    models = list(table.index)
+    figure = Figure(figsize=(8, 1.6 + 0.6 * len(models)), layout="constrained")
+    ax = figure.subplots()
+    _grouped_bars(ax, table, models)
+    ax.invert_yaxis()
+    _style(ax, "x")
+    ax.set_xlim(0, 1.08)
+    ax.set_xlabel(f"Hits@{k} (higher is better)", color=_MUTED)
+    title = f"Official Hits@{k} on {split}, n = {_sample_size(table)} positives"
+    figure.suptitle(title, color=_INK, fontsize=11)
+    figure.legend(loc="outside lower center", ncols=2, frameon=False)
+    return figure
+
+
+def plot_edge_years(years: Mapping[str, Mapping[str, int]]) -> Figure:
+    """Plot the edge rows of every year, one colour per split.
+
+    Args:
+        years: ``{split: {year: rows}}``, as ``meta["years"]`` of an OGB split cache.
+
+    Raises:
+        ValueError: If there are no years.
+    """
+    if not any(years.values()):
+        raise ValueError("There are no years to plot")
+    figure = Figure(figsize=(9, 3.2), layout="constrained")
+    ax = figure.subplots()
+    for color, (split, counts) in zip(SERIES_COLORS, years.items(), strict=False):
+        found = sorted((int(year), rows) for year, rows in counts.items())
+        ax.bar([y for y, _ in found], [rows for _, rows in found], color=color, label=split)
+    _style(ax, "y")
+    ax.set_xlabel("Year", color=_MUTED)
+    ax.set_ylabel("Edge rows", color=_MUTED)
+    ax.legend(frameon=False)
+    return figure
+
+
 def plot_auc_by_bucket(results: pd.DataFrame, *, split: str = "test") -> Figure:
     """Plot binary ROC-AUC per model, without and with heuristics, one panel per bucket.
 
@@ -312,12 +363,21 @@ def plot_training_curves(histories: Mapping[str, pd.DataFrame]) -> Figure:
     if not 0 < len(histories) <= len(SERIES_COLORS):
         raise ValueError(f"Give 1 to {len(SERIES_COLORS)} histories, got {len(histories)}")
     figure = Figure(figsize=(10, 4.2), layout="constrained")
-    panels = (("train/loss", "Training loss (BCE)"), ("val/ranking/mrr", "Validation ranking MRR"))
+    # The validation column is the metric the runs were selected on (spec 07: Hits@50).
+    first = next(iter(histories.values()), None)
+    columns = [] if first is None else [c for c in first.columns if c.startswith("val/")]
+    selected = columns[0] if columns else "val/ranking/mrr"
+    label = (
+        "Validation ranking MRR"
+        if selected == "val/ranking/mrr"
+        else f"Validation {selected.rsplit('/', 1)[-1].replace('hits', 'Hits')}"
+    )
+    panels = (("train/loss", "Training loss (BCE)"), (selected, label))
     axes = figure.subplots(1, len(panels), squeeze=False)[0]
     for ax, (column, title) in zip(axes, panels, strict=True):
         for color, (name, history) in zip(SERIES_COLORS, histories.items(), strict=False):
             ax.plot(history["epoch"], history[column], color=color, linewidth=1.8, label=name)
-            if column == "val/ranking/mrr":
+            if column == selected:
                 best = history.loc[history[column].idxmax()]
                 ax.plot(best["epoch"], best[column], "o", color=color, markersize=6)
         _style(ax, "y")

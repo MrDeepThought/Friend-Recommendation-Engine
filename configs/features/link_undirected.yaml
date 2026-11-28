@@ -1,0 +1,55 @@
+# Link heuristics of an undirected graph (spec 03, 4.2: the registry's directed_only=False
+# features). Pairs are oriented lower node ID first before featurising (spec 07, 3.3).
+defaults:
+  - link_default
+  - _self_
+
+name: link_undirected
+features:                 # columns, in order
+  # degree
+  - deg_s
+  - deg_d
+  # common neighbours
+  - cn
+  # similarity
+  - jaccard
+  - cosine
+  - adamic_adar
+  - ra
+  - pa
+  # paths
+  - shortest_path
+  - sp_unreachable
+  - same_comp
+  - ppr_s_d
+  # centrality
+  - page_rank_s
+  - page_rank_d
+  - katz_s
+  - katz_d
+  # SVD of the adjacency matrix
+  - svd_u_s_1
+  - svd_u_s_2
+  - svd_u_s_3
+  - svd_u_s_4
+  - svd_u_s_5
+  - svd_u_s_6
+  - svd_u_d_1
+  - svd_u_d_2
+  - svd_u_d_3
+  - svd_u_d_4
+  - svd_u_d_5
+  - svd_u_d_6
+  - svd_v_s_1
+  - svd_v_s_2
+  - svd_v_s_3
+  - svd_v_s_4
+  - svd_v_s_5
+  - svd_v_s_6
+  - svd_v_d_1
+  - svd_v_d_2
+  - svd_v_d_3
+  - svd_v_d_4
+  - svd_v_d_5
+  - svd_v_d_6
+  - svd_dot

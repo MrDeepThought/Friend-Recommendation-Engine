@@ -1,11 +1,11 @@
 defaults:
   - features@node_features: node_default
   - features@link_features: link_default
-  - data: fb_sample       # after the feature groups, so that a preset can override link_features
   - model: graphsage
   - eval: default
   - trainer: default
   - logger: wandb
+  - data: fb_sample       # last, so that a preset can override the groups above
   - _self_
 
 seed: 42
@@ -15,5 +15,6 @@ paths:
   root: ${hydra:runtime.cwd}   # fblp.config.resolve_paths replaces this with the repo root
   raw_edges: data/train.csv
   processed: data/processed
+  ogb: data/ogb           # OGB downloads (spec 07)
   results: results
   artifacts: artifacts    # saved models, one folder per run_id

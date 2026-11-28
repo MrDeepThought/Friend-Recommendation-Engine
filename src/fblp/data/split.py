@@ -64,6 +64,10 @@ class LinkSplits:
         raw_ids: Raw node ID of every node, ``raw_ids[new_id]``.
         meta: Sizes, bucket counts, timings and the data config.
         cache_dir: Folder the splits were loaded from.
+        node_attr: ``[N, A]`` node features that come with the dataset; ``None`` if it has none.
+        directed: ``False`` if every message-passing graph holds each edge in both directions.
+        supervision: ``disjoint``, or ``all`` (spec 07 only): the training positives are also
+            in ``train_mp``.
     """
 
     num_nodes: int
@@ -82,6 +86,9 @@ class LinkSplits:
     raw_ids: np.ndarray | None = None
     meta: dict[str, Any] = field(default_factory=dict)
     cache_dir: Path | None = None
+    node_attr: torch.Tensor | None = None
+    directed: bool = True
+    supervision: str = "disjoint"
 
     def mp(self, split: str) -> torch.Tensor:
         """Return the message-passing graph of ``"train"``, ``"val"`` or ``"test"``."""

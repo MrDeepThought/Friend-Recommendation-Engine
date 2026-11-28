@@ -557,9 +557,9 @@ def test_incomplete_cache_is_rebuilt(small_cfg):
     assert_same_splits(first, build.build_link_splits(small_cfg()))
 
 
-def test_ogb_config_is_rejected():
-    with pytest.raises(ValueError, match="spec 07"):
-        build.build_link_splits(load_cfg(["data=ogb_collab"]))
+def test_unknown_dataset_is_rejected():
+    with pytest.raises(ValueError, match="unknown dataset"):
+        build.build_link_splits(load_cfg(["data=fb_tiny", "data.dataset=cora"]))
 
 
 def test_cli_prints_meta(small_cfg, capsys):

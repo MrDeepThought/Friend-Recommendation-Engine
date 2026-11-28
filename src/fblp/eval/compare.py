@@ -12,8 +12,10 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from fblp.data.build import data_cache_key
 from fblp.data.split import LinkSplits
 from fblp.eval.protocols import BINARY_BUCKETS
+from fblp.eval.results import dataset_name
 from fblp.features.store import set_pairs
 
 # What tells two configurations apart. A rerun of the same one supersedes the earlier run.
@@ -140,6 +142,114 @@ def degradation_table(results: pd.DataFrame, *, split: str = "test") -> pd.DataF
     return table.sort_index()
 
 
+def official_table(results: pd.DataFrame) -> pd.DataFrame:
+    """Lay out the official OGB results of every configuration, variants included.
+
+    Only the latest run of each configuration counts. Nothing is ranked or averaged: each
+    dataset variant (see :func:`fblp.eval.results.dataset_name`) and seed keeps its own row.
+
+    Args:
+        results: Rows of ``results/ogb_collab_results.csv``.
+
+    Returns:
+        Indexed by dataset, model, classifier, heuristics and seed. ``val_hits@50`` (which
+        selected the model) comes first, then the test ``hits@K``, then ``n_val`` and
+        ``n_test``, the positives behind them.
+
+    Raises:
+        ValueError: If there are no official results.
+    """
+    official = latest_runs(results)
+    official = official[official["protocol"] == "ogb_official"]
+    if official.empty:
+        raise ValueError("There are no official OGB results")
+    index = ["dataset", "model", "classifier", "use_heuristics", "seed"]
+
+    def column(split: str, metric: str, name: str = "value") -> pd.Series:
+        chosen = official[(official["split"] == split) & (official["metric"] == metric)]
+        return chosen.set_index(index)[name]
+
+    metrics = list(dict.fromkeys(official["metric"]))
+    metrics.sort(key=lambda name: int(name.split("@")[1]))
+    columns = {"val_hits@50": column("val", "hits@50")}
+    columns |= {f"test_{name}": column("test", name) for name in metrics}
+    columns |= {f"n_{split}": column(split, "hits@50", "n") for split in ("val", "test")}
+    return pd.DataFrame(columns).sort_index()
+
+
+def leaderboard_comparison(results: pd.DataFrame, reference: pd.DataFrame) -> pd.DataFrame:
+    """Put the official Hits@50 of our runs next to published leaderboard entries.
+
+    Setups differ, so the table orders the rows for reading; it doesn't rank methods.
+
+    Args:
+        results: Rows of ``results/ogb_collab_results.csv``.
+        reference: ``results/ogb_leaderboard_reference.csv``: entries copied from the OGB
+            leaderboard page, with ``test_std``, ``source`` and ``retrieved``.
+
+    Returns:
+        ``method``, ``test_hits@50``, ``test_std`` (published entries only), ``val_hits@50``
+        and ``from``, highest test value first.
+
+    Raises:
+        ValueError: If there are no official results.
+    """
+    ours = official_table(results).reset_index()
+    labels = [
+        f"{row.model} ({row.classifier}){' + H' if row.use_heuristics else ''} [{row.dataset}]"
+        for row in ours.itertuples(index=False)
+    ]
+    mine = pd.DataFrame(
+        {
+            "method": labels,
+            "test_hits@50": ours["test_hits@50"],
+            "test_std": np.nan,
+            "val_hits@50": ours["val_hits@50"],
+            "from": [f"this project, seed {seed}" for seed in ours["seed"]],
+        }
+    )
+    published = pd.DataFrame(
+        {
+            "method": reference["method"],
+            "test_hits@50": reference["test_hits50"],
+            "test_std": reference["test_std"],
+            "val_hits@50": reference["valid_hits50"],
+            "from": [
+                f"OGB leaderboard rank {row.rank} of {row.n_entries}, read {row.retrieved}"
+                for row in reference.itertuples(index=False)
+            ],
+        }
+    )
+    table = pd.concat([mine, published], ignore_index=True)
+    return table.sort_values("test_hits@50", ascending=False, kind="stable", ignore_index=True)
+
+
+def recorded_run(results: pd.DataFrame, cfg: Any) -> str | None:
+    """Return the ``run_id`` of the latest recorded run of a config, or ``None``.
+
+    A run counts if it has the config's dataset variant, data cache key, seed, model,
+    classifier and heuristics setting. It may come from another machine.
+
+    Args:
+        results: A results table.
+        cfg: A composed config of one run.
+    """
+    model = cfg.model.name
+    classifier = cfg.model.get("classifier", "mlp_head")
+    heuristics = True if model == "heuristic" else bool(cfg.use_heuristics)
+    found = results[
+        (results["dataset"] == dataset_name(cfg))
+        & (results["data_key"] == data_cache_key(cfg.data))
+        & (results["seed"] == int(cfg.seed))
+        & (results["model"] == model)
+        & (results["classifier"] == classifier)
+        & (results["use_heuristics"] == heuristics)
+    ]
+    if found.empty:
+        return None
+    return str(latest_runs(found)["run_id"].iloc[0])
+
+
 def selection_table(
     results: pd.DataFrame,
     *,
@@ -210,7 +320,12 @@ def seed_summary(
     results = latest_runs(results[results["seed"].isin(list(seeds))])
     if results["data_key"].nunique() > 1:
         raise ValueError("The seed runs must share one data split; see fblp.config.seed_overrides")
-    wanted = {("ranking", "mrr"), ("ranking", "hits@10"), ("binary", "roc_auc")}
+    wanted = {
+        ("ranking", "mrr"),
+        ("ranking", "hits@10"),
+        ("binary", "roc_auc"),
+        ("ogb_official", "hits@50"),
+    }
     rows = []
     for model in models:
         mine = results[(results[MODEL] == pd.Series(model, index=MODEL)).all(axis=1)]

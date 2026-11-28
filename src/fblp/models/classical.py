@@ -1,8 +1,9 @@
 """Random forest, XGBoost and MLP on pair features (specs 05 and 06).
 
 The search tunes on the real validation split: every sampled parameter set is fitted on the
-balanced training pairs and compared on **validation ranking MRR** (a custom loop, because
-scikit-learn scorers can't see the ranking table). Nothing in this module reads test data;
+balanced training pairs and compared on **validation ranking MRR**, or on the metric of
+``eval.select_metric`` (OGB: validation Hits@50). It is a custom loop, because scikit-learn
+scorers can't see the ranking table. Nothing in this module reads test data;
 :class:`ClassicalScorer` featurises whatever split the evaluation protocols ask it for.
 
 What describes a pair is a :class:`PairFeatures`. A feature store stands for the link
@@ -31,6 +32,7 @@ from sklearn.preprocessing import StandardScaler
 from fblp.data.negatives import draw_training_rows
 from fblp.data.split import LinkSplits
 from fblp.eval import metrics
+from fblp.eval.protocols import RANKING_MRR, binary_included, official_hits, selection_k
 from fblp.features.store import FeatureStore, set_pairs
 from fblp.utils.openmp import import_xgboost
 
@@ -123,6 +125,10 @@ class ValidationData:
             permutation importance.
         x_rank: ``val_rank`` features, one row per candidate.
         query_ids, rank_labels: Query and label of every ranking row.
+        included: Rows of ``x_binary`` that binary metrics measure; ``None`` for all.
+        hits_k: Select on Hits@K of ``x_binary`` (positives against all its negatives, as
+            OGB measures it) instead of ranking MRR.
+        ogb_name: Whose evaluator computes Hits@K.
     """
 
     x_binary: np.ndarray
@@ -130,18 +136,56 @@ class ValidationData:
     x_rank: np.ndarray
     query_ids: np.ndarray
     rank_labels: np.ndarray
+    included: np.ndarray | None = None
+    hits_k: int | None = None
+    ogb_name: str = "ogbl-collab"
+
+    @property
+    def metric(self) -> str:
+        """The metric a search selects on."""
+        return SELECTION_METRIC if self.hits_k is None else f"val_hits@{self.hits_k}"
+
+    def binary(self) -> tuple[np.ndarray, np.ndarray]:
+        """Return the features and labels that binary metrics measure."""
+        if self.included is None:
+            return self.x_binary, self.y_binary
+        return self.x_binary[self.included], self.y_binary[self.included]
 
     def evaluate(self, estimator: Any) -> dict[str, float]:
-        """Return ``val_mrr`` (the selection metric) and ``val_auc`` of a fitted model."""
+        """Return the selection metric, ``val_mrr`` and ``val_auc`` of a fitted model."""
         ranks, _ = metrics.query_ranks(
             self.query_ids, predict_scores(estimator, self.x_rank), self.rank_labels
         )
-        auc = metrics.roc_auc(self.y_binary, predict_scores(estimator, self.x_binary))
-        return {SELECTION_METRIC: metrics.mrr(ranks), "val_auc": auc}
+        scores = predict_scores(estimator, self.x_binary)
+        kept = slice(None) if self.included is None else self.included
+        found = {
+            SELECTION_METRIC: metrics.mrr(ranks),
+            "val_auc": metrics.roc_auc(self.y_binary[kept], scores[kept]),
+        }
+        if self.hits_k is not None:
+            positive = self.y_binary == 1
+            hits = official_hits(scores[positive], scores[~positive], [self.hits_k], self.ogb_name)
+            found = {self.metric: hits[self.hits_k], **found}
+        return found
 
 
-def validation_data(splits: LinkSplits, source: FeatureStore | PairFeatures) -> ValidationData:
-    """Featurise the validation binary and ranking sets."""
+def validation_data(
+    splits: LinkSplits, source: FeatureStore | PairFeatures, eval_cfg: Any | None = None
+) -> ValidationData:
+    """Featurise the validation binary and ranking sets.
+
+    Args:
+        splits: The splits.
+        source: What describes a pair.
+        eval_cfg: ``cfg.eval``, whose ``select_metric`` a search selects on; ranking MRR if
+            omitted.
+    """
+    select = RANKING_MRR if eval_cfg is None else eval_cfg["select_metric"]
+    k = selection_k(select)
+    table = splits.buckets.get("val_binary")
+    included = None
+    if table is not None and "excluded" in table:
+        included = binary_included(table)
     features = as_pair_features(source)
     ranking = splits.ranking["val"]
     n_pos, n_neg = splits.val_pos.size(1), splits.val_neg.size(1)
@@ -151,6 +195,9 @@ def validation_data(splits: LinkSplits, source: FeatureStore | PairFeatures) -> 
         x_rank=features.matrix("val", set_pairs(splits, "val_rank"), "val_rank"),
         query_ids=ranking["query_id"].to_numpy(),
         rank_labels=ranking["label"].to_numpy(),
+        included=included,
+        hits_k=k,
+        ogb_name="ogbl-collab" if k is None else eval_cfg["ogb"]["name"],
     )
 
 
@@ -311,8 +358,9 @@ def select_best(
     candidates: Sequence[Mapping[str, Any]],
     fit: Callable[[dict[str, Any]], Any],
     evaluate: Callable[[Any], Mapping[str, float]],
+    metric: str = SELECTION_METRIC,
 ) -> tuple[int, Any, list[Trial]]:
-    """Fit every candidate and keep the one with the highest validation MRR.
+    """Fit every candidate and keep the one with the highest validation ``metric``.
 
     Only the best model so far is held in memory. Ties go to the earlier candidate, and a
     NaN score never wins.
@@ -320,13 +368,14 @@ def select_best(
     Args:
         candidates: Parameter sets.
         fit: Returns a fitted model for a parameter set.
-        evaluate: Returns a model's validation metrics, including ``val_mrr``.
+        evaluate: Returns a model's validation metrics, including ``metric``.
+        metric: The selection metric.
 
     Returns:
         The index of the best candidate, its fitted model and every trial in order.
 
     Raises:
-        ValueError: If there are no candidates or none has a finite ``val_mrr``.
+        ValueError: If there are no candidates or none has a finite ``metric``.
     """
     trials: list[Trial] = []
     best, best_model, best_score = None, None, -np.inf
@@ -336,19 +385,20 @@ def select_best(
         scored = dict(evaluate(model))
         trial = Trial(dict(params), scored, round(time.perf_counter() - start, 3))
         trials.append(trial)
-        score = scored[SELECTION_METRIC]
+        score = scored[metric]
         if score > best_score:
             best, best_model, best_score = number, model, score
         logger.info(
-            "Trial %d/%d: val MRR %.4f in %.1f s %s",
+            "Trial %d/%d: %s %.4f in %.1f s %s",
             number + 1,
             len(candidates),
+            metric,
             score,
             trial.seconds,
             params,
         )
     if best is None:
-        raise ValueError("No candidate produced a finite validation MRR")
+        raise ValueError(f"No candidate produced a finite {metric}")
     return best, best_model, trials
 
 
@@ -362,6 +412,7 @@ class SearchResult:
         best_index: Position of that trial in ``trials``.
         trials: Every trial, in the order tried.
         feature_names: Columns of the feature matrix the model was fitted on.
+        metric: The validation metric the search selected on.
     """
 
     classifier: str
@@ -369,6 +420,7 @@ class SearchResult:
     best_index: int
     trials: list[Trial]
     feature_names: list[str]
+    metric: str = SELECTION_METRIC
 
     @property
     def best(self) -> Trial:
@@ -376,7 +428,7 @@ class SearchResult:
         return self.trials[self.best_index]
 
     def table(self) -> pd.DataFrame:
-        """Return one row per trial, best validation MRR first."""
+        """Return one row per trial, best validation ``metric`` first."""
         rows = [
             {
                 "trial": number,
@@ -388,9 +440,7 @@ class SearchResult:
             for number, trial in enumerate(self.trials)
         ]
         table = pd.DataFrame(rows)
-        return table.sort_values(
-            SELECTION_METRIC, ascending=False, kind="stable", ignore_index=True
-        )
+        return table.sort_values(self.metric, ascending=False, kind="stable", ignore_index=True)
 
 
 def search(
@@ -401,7 +451,7 @@ def search(
     feature_names: Sequence[str],
     seed: int,
 ) -> SearchResult:
-    """Random search for one classifier, selected on validation ranking MRR.
+    """Random search for one classifier, selected on ``validation.metric``.
 
     Args:
         classifier: ``"rf"``, ``"xgb"`` or ``"mlp"``.
@@ -417,7 +467,7 @@ def search(
     _check_classifier(classifier)
     settings = OmegaConf.to_container(model_cfg[classifier], resolve=True)
     candidates = sample_params(settings["search"], model_cfg["n_iter"], seed)
-    valid = (validation.x_binary, validation.y_binary)
+    valid = validation.binary()
 
     def fit(params: dict[str, Any]) -> Any:
         estimator = build_estimator(classifier, params, settings["fixed"], seed)
@@ -432,8 +482,8 @@ def search(
         return scored
 
     logger.info("Searching %d parameter sets for %s", len(candidates), classifier)
-    best, estimator, trials = select_best(candidates, fit, evaluate)
-    return SearchResult(classifier, estimator, best, trials, list(feature_names))
+    best, estimator, trials = select_best(candidates, fit, evaluate, validation.metric)
+    return SearchResult(classifier, estimator, best, trials, list(feature_names), validation.metric)
 
 
 # --- importances -----------------------------------------------------------------
@@ -482,7 +532,7 @@ def importance_table(
         ``feature``, ``native`` (NaN for the MLP), ``permutation`` and ``permutation_std``,
         sorted by ``permutation``.
     """
-    x, y = validation.x_binary, validation.y_binary
+    x, y = validation.binary()
     if max_rows is not None and max_rows < len(y):
         rows = np.random.default_rng(seed).choice(len(y), size=max_rows, replace=False)
         x, y = x[rows], y[rows]

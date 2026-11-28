@@ -20,6 +20,15 @@ from fblp.utils.seed import seed_everything
 logger = logging.getLogger(__name__)
 
 
+def _link_sets(splits: LinkSplits) -> dict[str, str]:
+    """Return the pair sets that get link features, with their splits.
+
+    With ``train_supervision=all`` the training pairs get none: they would leak.
+    """
+    leaking = "train" if splits.supervision == "all" else None
+    return {setname: split for setname, split in SET_SPLITS.items() if split != leaking}
+
+
 def build_features(cfg: DictConfig) -> tuple[FeatureStore, dict[str, list[str]]]:
     """Compute (or load) the node features of every split and the link features of every set.
 
@@ -37,7 +46,7 @@ def build_features(cfg: DictConfig) -> tuple[FeatureStore, dict[str, list[str]]]
         names = [n for n, flag in zip(store.node_feature_names, same, strict=True) if flag]
         if names:
             constant[f"node_{split}"] = names
-    for setname, split in SET_SPLITS.items():
+    for setname, split in _link_sets(store.splits).items():
         table = store.link_features(split, store.set_pairs(setname), setname)
         if names := constant_columns(table):
             constant[f"link_{setname}"] = names
@@ -52,7 +61,7 @@ def build_link_tables(store: FeatureStore) -> pd.DataFrame:
         computation took when the cached file was written.
     """
     rows = []
-    for setname, split in SET_SPLITS.items():
+    for setname, split in _link_sets(store.splits).items():
         start = time.perf_counter()
         table = store.link_features(split, store.set_pairs(setname), setname)
         elapsed = time.perf_counter() - start
@@ -117,26 +126,16 @@ def main(argv: list[str] | None = None) -> None:
     store, constant = build_features(cfg)
     elapsed = time.perf_counter() - start
 
-    splits = store.splits
-    shares = cold_destination_report(
-        splits.train_mp,
-        splits.train_pos,
-        splits.test_mp,
-        splits.test_pos,
-        splits.num_nodes,
-        cfg.seed,
-    )
     print(format_timings(store))
     print(f"This run took {elapsed:.1f} s (cached files are loaded, not recomputed)")
     print(
         f"{len(store.node_feature_names)} node features, "
         f"{len(store.link_feature_names)} link features, Katz alpha {store.meta['katz_alpha']}"
     )
-    print(
-        "Positives whose destination has no followers: "
-        f"train {shares['train']:.2%}, test {shares['test']:.2%}, "
-        f"test at train density {shares['test_matched']:.2%}"
-    )
+    if store.splits.directed:  # the leakage check of spec 03 counts followers
+        shares = leakage_table(store.splits, cfg.seed).iloc[:, 0]
+        print("Positives whose destination has no followers:")
+        print(shares.map("{:.2%}".format).to_string())
     print(f"Constant columns: {constant or 'none'}")
     print(f"Cache folder: {store.folder}")
 
