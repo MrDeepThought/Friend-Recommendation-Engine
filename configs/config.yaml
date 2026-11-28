@@ -5,6 +5,7 @@ defaults:
   - eval: default
   - trainer: default
   - logger: wandb
+  - serve: default
   - data: fb_sample       # last, so that a preset can override the groups above
   - _self_
 
