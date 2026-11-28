@@ -15,6 +15,7 @@ multirun/
 *.pt
 *.ckpt
 artifacts/
+.env
 # "data/" above matches at any depth, so re-include the source and config folders.
 !/configs/data/
 !/src/fblp/data/

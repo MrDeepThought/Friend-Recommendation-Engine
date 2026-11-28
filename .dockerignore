@@ -1,0 +1,10 @@
+# Allow only what the API image is built from, so that no data, bundle, checkpoint, secret
+# or notebook can end up in it.
+*
+!pyproject.toml
+!uv.lock
+!src
+**/__pycache__
+**/*.pyc
+**/.DS_Store
+**/._*

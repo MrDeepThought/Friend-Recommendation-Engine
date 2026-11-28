@@ -1,0 +1,18 @@
+# The recommendation API (spec 08). Name the bundle to serve:
+#
+#   FBLP_BUNDLE=./artifacts/serving/<run_id> docker compose up --build api
+#
+# or put the line FBLP_BUNDLE=./artifacts/serving/<run_id> into a file called .env here.
+services:
+  api:
+    build:
+      context: .
+      dockerfile: docker/api.Dockerfile
+    image: fblp-api:latest
+    ports:
+      - "127.0.0.1:8000:8000"   # this machine only: the API has no authentication
+    environment:
+      FBLP_BUNDLE_DIR: /bundle
+      FBLP_TORCH_THREADS: "2"
+    volumes:
+      - ${FBLP_BUNDLE:?set FBLP_BUNDLE to a bundle folder, e.g. ./artifacts/serving/<run_id>}:/bundle:ro
