@@ -25,31 +25,17 @@ from fastapi import FastAPI, HTTPException, Query, Request
 
 from fblp.serve import schemas
 from fblp.serve.engine import EmptyBucketError, Recommender, UnknownNodeError
+from fblp.serve.payloads import (
+    THREADS_VARIABLE,
+    bundle_dirs_from_environment,
+    choose_model,
+    ego_payload,
+    predict_payload,
+)
 
 logger = logging.getLogger("fblp.serve")
 
-BUNDLE_VARIABLE = "FBLP_BUNDLE_DIR"
-BUNDLES_VARIABLE = "FBLP_BUNDLE_DIRS"
-THREADS_VARIABLE = "FBLP_TORCH_THREADS"
 _NOT_FOUND = {404: {"model": schemas.ErrorResponse}}
-
-
-def bundle_dirs_from_environment() -> list[str]:
-    """Return the bundle folders named by the environment, the default model's first.
-
-    Raises:
-        RuntimeError: If neither variable names a folder.
-    """
-    listed = os.environ.get(BUNDLES_VARIABLE, "")
-    folders = [part.strip() for part in listed.split(",") if part.strip()]
-    if not folders and (single := os.environ.get(BUNDLE_VARIABLE, "").strip()):
-        folders = [single]
-    if not folders:
-        raise RuntimeError(
-            f"Set {BUNDLE_VARIABLE} to a serving bundle folder (or {BUNDLES_VARIABLE} to several), "
-            "e.g. artifacts/serving/<run_id>; build one with python -m fblp.serve.bundle"
-        )
-    return folders
 
 
 def _configure_logging() -> None:
@@ -128,15 +114,9 @@ def create_app(bundle_dir: str | Path | Sequence[str | Path] | None = None) -> F
 
     def chosen(request: Request, model: str | None) -> Recommender:
         """Return the model named by run_id or name; the default if none is named."""
-        if model is None:
-            return default(request)
-        loaded = models(request)
-        if model in loaded:
-            return loaded[model]
-        for recommender in loaded.values():  # the first with that name
-            if recommender.name == model:
-                return recommender
-        raise HTTPException(404, f"unknown model {model!r}; see GET /models")
+        if (recommender := choose_model(models(request), model)) is None:
+            raise HTTPException(404, f"unknown model {model!r}; see GET /models")
+        return recommender
 
     @app.get("/health", response_model=schemas.Health)
     def health(request: Request) -> dict:
@@ -187,12 +167,7 @@ def create_app(bundle_dir: str | Path | Sequence[str | Path] | None = None) -> F
         except UnknownNodeError as error:
             raise HTTPException(404, str(error)) from error
         _log_request("ego", started, node=node_id, hops=hops)
-        return {
-            "center": found.center,
-            "nodes": [{"node_id": n, "role": role} for n, role in found.nodes],
-            "edges": [{"source": s, "target": t} for s, t in found.edges],
-            "truncated": found.truncated,
-        }
+        return ego_payload(found)
 
     @app.post("/predict_friends", response_model=schemas.PredictResponse, responses=_NOT_FOUND)
     def predict_friends(request: Request, body: schemas.PredictRequest) -> dict:
@@ -213,14 +188,7 @@ def create_app(bundle_dir: str | Path | Sequence[str | Path] | None = None) -> F
             run_id=found.run_id,
             cache_hit=hit,
         )
-        return {
-            "node_id": found.node_id,
-            "model": found.model,
-            "run_id": found.run_id,
-            "strategy": found.strategy,
-            "latency_ms": round(elapsed, 3),
-            "recommendations": [asdict(item) for item in found.items],
-        }
+        return predict_payload(found, elapsed)
 
     @app.post("/score_pairs", response_model=schemas.ScorePairsResponse, responses=_NOT_FOUND)
     def score_pairs(request: Request, body: schemas.ScorePairsRequest) -> dict:
