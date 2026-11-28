@@ -1,2 +1,38 @@
-# Placeholder: filled in by spec 07.
+# ogbl-collab (spec 07): an undirected, time-split public benchmark. It is an external check of
+# the shared code; its results don't choose the model to serve.
+defaults:
+  - override /features@_global_.node_features: node_undirected
+  - override /features@_global_.link_features: link_undirected
+  - override /eval@_global_.eval: ogb
+  - override /logger@_global_.logger: wandb_ogb
+  - _self_
+
 name: ogb_collab
+dataset: ogb              # cache folder: <paths.processed>/<dataset>/<hash of this config>/
+ogb_name: ogbl-collab     # downloaded into paths.ogb on first use
+seed: ${seed}             # the training negative pool
+force_rebuild: false      # true recomputes the cache; not part of the cache key
+
+ogb:
+  train_supervision: disjoint   # disjoint | all (all: GNNs without heuristics only)
+  disjoint_ratio: 0.3           # share of distinct training pairs held out as supervision
+  min_year: null                # drop training edges before this year (an ablation)
+  use_valid_as_input: true      # validation edges are message passing for test (OGB allows it)
+  seed: ${seed}                 # which pairs are held out, and their orientation
+
+train_neg_pool_ratio: 5.0   # fixed training negatives per training positive
+
+ranking:                    # as for Facebook (spec 02)
+  n_queries: 2000
+  n_neg: 99
+  hard_frac: 0.5
+  two_hop_mode: out         # the graph is undirected, so out and both are the same
+  walks_per_hard: 20
+  seed: ${seed}
+
+buckets:
+  min_positives: 100        # warn when a cold-start bucket has fewer positives
+
+gnn:                        # model switches for an undirected graph; not part of the cache key
+  directional: false
+  symmetric: true

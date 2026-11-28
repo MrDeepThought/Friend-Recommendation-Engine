@@ -1,0 +1,20 @@
+# GNN input on ogbl-collab (spec 07, 3.3): the dataset's node attributes, then the structural
+# features. On a symmetric graph log_in_deg equals log_out_deg, hub equals authority and
+# reciprocity is 1 - is_isolated, so one of each is listed.
+defaults:
+  - node_default
+  - _self_
+
+name: node_undirected
+attributes: true          # the dataset's own node features, as given
+structural: true          # false: attributes only (an ablation)
+features:                 # structural columns, in order
+  - log_out_deg           # log degree
+  - is_isolated
+  - pagerank
+  - katz
+  - authority
+  - clustering
+  - core_number
+  - log_avg_nbr_deg
+  - anchor_ppr

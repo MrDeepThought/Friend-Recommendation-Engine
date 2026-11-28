@@ -1,0 +1,12 @@
+# ogbl-collab (spec 07): the official protocol first, then the two protocols of spec 04.
+defaults:
+  - default
+  - _self_
+
+name: ogb
+protocols: [ogb_official, binary, ranking]
+ogb:
+  name: ${data.ogb_name}          # which OGB evaluator
+  hits_k: [20, 50, 100]
+select_metric: val/ogb_official/hits@50   # hyperparameter search and early stopping
+results_file: ${paths.results}/ogb_collab_results.csv   # append-only

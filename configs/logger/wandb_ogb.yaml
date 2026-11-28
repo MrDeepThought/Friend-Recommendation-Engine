@@ -1,0 +1,7 @@
+# Weights & Biases for the OGB benchmark: the same settings, another project.
+defaults:
+  - wandb
+  - _self_
+
+wandb:
+  project: ogb-collab
