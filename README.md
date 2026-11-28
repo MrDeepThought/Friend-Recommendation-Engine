@@ -106,7 +106,15 @@ edges hidden:
 uv run python -m fblp.serve.evaluate run_id=<run_id>   # appends rows with protocol=retrieval
 ```
 
-<!-- retrieval-results -->
+Served model `20261127-1554-heuristic-h-6f5f` on `fb_sample`, from the `protocol=retrieval` rows of `results/fb_results.csv` (commit `1ae1a8f`). `all` is every sampled source, `warm` those with an
+edge in the graph with test edges hidden, `lowdeg` those with at most two. Candidate recall is
+over test positives (`n`), the other metrics over sources.
+
+| sources | candidate recall | Recall@10 | Recall@50 | MRR |
+|---|---|---|---|---|
+| all | 0.546 (n = 1,713) | 0.319 (n = 1,000) | 0.440 (n = 1,000) | 0.097 (n = 1,000) |
+| warm | 0.553 (n = 1,691) | 0.325 (n = 979) | 0.449 (n = 979) | 0.099 (n = 979) |
+| lowdeg | 0.241 (n = 112) | 0.176 (n = 105) | 0.246 (n = 105) | 0.037 (n = 105) |
 
 ### Latency
 
