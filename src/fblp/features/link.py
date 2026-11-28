@@ -121,6 +121,7 @@ class PairBatch:
             batch_size=p.ppr_batch_size,
             n_threads=p.num_threads,
             memory_budget_gb=p.memory_budget_gb,
+            transition=self.graph.walk_float32,
         )
 
     @cached_property

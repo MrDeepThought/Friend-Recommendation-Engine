@@ -218,6 +218,37 @@ class FeatureStore:
         path = self.folder / filename
         return path if path.is_file() else None
 
+    @property
+    def link_params(self) -> LinkParams:
+        """The pair-level parameters of :func:`fblp.features.link.compute_link_features`."""
+        return self._link_params
+
+    def graph_for(self, edge_index: torch.Tensor) -> SplitGraph:
+        """Return a graph of the same nodes, featurised as a later split's graph is.
+
+        Its singular vectors are oriented like the training graph's and its Katz ``alpha``
+        starts from the training value, so its columns mean what the model learned. Serving
+        uses this for graphs that aren't a split.
+        """
+        return SplitGraph(
+            edge_index, self.splits.num_nodes, self._graph_params, reference=self._graph("train")
+        )
+
+    def node_features_for(self, graph: SplitGraph) -> torch.Tensor:
+        """Return the node features of any graph, standardised with the training statistics.
+
+        For a split's graph the result equals :meth:`node_features` of that split.
+        """
+        parts = [self.splits.node_attr.float()] if self._attributes else []
+        if self._structural:
+            statistics = self.node_statistics()
+            table, _ = compute_node_features(
+                graph, self._node_enabled, statistics["anchors"].numpy(), self._anchor_params
+            )
+            raw = torch.from_numpy(table.to_numpy(dtype=np.float64).copy())
+            parts.append(((raw - statistics["mean"]) / statistics["std"]).float())
+        return parts[0] if len(parts) == 1 else torch.cat(parts, dim=1)
+
     def _graph(self, split: str) -> SplitGraph:
         if split not in self._graphs:
             self._graphs[split] = SplitGraph(
