@@ -4,6 +4,9 @@ Edge direction matters (``u`` follows ``v`` isn't ``v`` follows ``u``), so every
 aggregates in-neighbours and out-neighbours separately. Both message directions come from one
 directed ``edge_index``: ``E`` carries messages from in-neighbours and ``E.flip(0)`` from
 out-neighbours. A sampled subgraph gives the two edge sets explicitly.
+
+On an undirected graph (spec 07), where ``edge_index`` holds both directions of every edge,
+the two would be the same: ``directional=False`` uses one plain convolution per layer.
 """
 
 import copy
@@ -102,6 +105,26 @@ class DirectionalConv(nn.Module):
         return self.alpha * incoming + (1 - self.alpha) * outgoing + self.lin_root(root)
 
 
+class UndirectedConv(nn.Module):
+    """``h' = conv(h, E) + lin_root(h)``, for edges that already run both ways.
+
+    Args:
+        conv: The convolution. It mustn't add self-loops or a root term of its own.
+        in_channels: Input width.
+        out_channels: Output width of ``conv``, after any concatenation of heads.
+    """
+
+    def __init__(self, conv: MessagePassing, in_channels: int, out_channels: int) -> None:
+        super().__init__()
+        self.conv = conv
+        self.lin_root = nn.Linear(in_channels, out_channels)
+
+    def forward(self, x: Tensor | tuple[Tensor, Tensor], edge_index: Tensor) -> Tensor:
+        """Aggregate the neighbours of every node; arguments as in :class:`DirectionalConv`."""
+        root = x[1] if isinstance(x, tuple) else x
+        return self.conv(x, edge_index) + self.lin_root(root)
+
+
 def make_conv(conv: str, hidden_dim: int, heads: int, attention_dropout: float) -> MessagePassing:
     """Return the inner convolution of one direction, ``hidden_dim`` wide in and out.
 
@@ -125,7 +148,10 @@ def make_conv(conv: str, hidden_dim: int, heads: int, attention_dropout: float) 
 
 
 class GNNEncoder(nn.Module):
-    """``Linear -> [DirectionalConv -> LayerNorm -> ReLU -> Dropout] x L`` with residuals.
+    """``Linear -> [conv -> LayerNorm -> ReLU -> Dropout] x L`` with residuals.
+
+    The conv is a :class:`DirectionalConv`, or an :class:`UndirectedConv` with
+    ``directional=False``.
 
     Args:
         in_channels: Number of node features.
@@ -136,6 +162,8 @@ class GNNEncoder(nn.Module):
         dropout: Dropout after each layer.
         heads: Attention heads (``gatv2`` only).
         attention_dropout: Dropout on attention weights (``gatv2`` only).
+        directional: Aggregate in- and out-neighbours separately. ``False`` expects edges
+            that run both ways, and ``alpha`` has no effect.
     """
 
     def __init__(
@@ -148,21 +176,22 @@ class GNNEncoder(nn.Module):
         dropout: float = 0.2,
         heads: int = 4,
         attention_dropout: float = 0.1,
+        directional: bool = True,
     ) -> None:
         super().__init__()
         if num_layers < 1:
             raise ValueError("model.num_layers must be at least 1")
         self.hidden_dim = hidden_dim
+        self.directional = bool(directional)
         self.input = nn.Linear(in_channels, hidden_dim)
-        self.convs = nn.ModuleList(
-            DirectionalConv(
-                make_conv(conv, hidden_dim, heads, attention_dropout),
-                hidden_dim,
-                hidden_dim,
-                alpha,
-            )
-            for _ in range(num_layers)
-        )
+
+        def layer() -> nn.Module:
+            inner = make_conv(conv, hidden_dim, heads, attention_dropout)
+            if self.directional:
+                return DirectionalConv(inner, hidden_dim, hidden_dim, alpha)
+            return UndirectedConv(inner, hidden_dim, hidden_dim)
+
+        self.convs = nn.ModuleList(layer() for _ in range(num_layers))
         self.norms = nn.ModuleList(nn.LayerNorm(hidden_dim) for _ in range(num_layers))
         self.dropout = nn.Dropout(dropout)
 
@@ -173,12 +202,19 @@ class GNNEncoder(nn.Module):
     def forward(
         self, x: Tensor, edge_index: Tensor, edge_index_rev: Tensor | None = None
     ) -> Tensor:
-        """Return the ``[N, hidden_dim]`` embeddings; arguments as in :class:`DirectionalConv`."""
-        if edge_index_rev is None:
-            edge_index_rev = edge_index.flip(0)
+        """Return the ``[N, hidden_dim]`` embeddings; arguments as in :class:`DirectionalConv`.
+
+        An undirected encoder ignores ``edge_index_rev``.
+        """
+        if not self.directional:
+            edges = (edge_index,)
+        elif edge_index_rev is None:
+            edges = (edge_index, edge_index.flip(0))
+        else:
+            edges = (edge_index, edge_index_rev)
         h = self.input(x)
         for layer, conv in enumerate(self.convs):
-            h = self._update(layer, h, conv(h, edge_index, edge_index_rev))
+            h = self._update(layer, h, conv(h, *edges))
         return h
 
     @torch.no_grad()
@@ -190,7 +226,7 @@ class GNNEncoder(nn.Module):
 
         Args:
             x: ``[N, C]`` node features on the model's device.
-            edge_index: ``[2, E]`` the directed graph, on any device.
+            edge_index: ``[2, E]`` the graph, on any device.
             chunk_size: Destination nodes per step.
 
         Raises:
@@ -201,7 +237,7 @@ class GNNEncoder(nn.Module):
         num_nodes = x.size(0)
         edges = edge_index.cpu()
         sorted_sets = []
-        for direction in (edges, edges.flip(0)):
+        for direction in (edges, edges.flip(0)) if self.directional else (edges,):
             order = torch.argsort(direction[1], stable=True)
             counts = torch.bincount(direction[1], minlength=num_nodes)
             starts = torch.cat([counts.new_zeros(1), counts.cumsum(0)])

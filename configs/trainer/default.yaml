@@ -17,3 +17,6 @@ memory:                   # estimate: edges x width x 4 bytes x layers x factor
   limit_gb: 8.0           # attention models on MPS in full_batch mode stop above this
   factor: 3
 score_batch_size: 65536   # pairs decoded at once during evaluation
+checkpoint:               # survive an interrupted session, e.g. on Kaggle
+  dir: null               # a folder: save the training state there after every epoch
+  resume: true            # continue from the saved state of the same configuration

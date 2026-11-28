@@ -12,7 +12,9 @@ class LinkDecoder(nn.Module):
     """``MLP([z_s, z_d, z_s * z_d] (+ h_sd)) -> logit``.
 
     The concatenation keeps the order of the pair, so ``s -> d`` and ``d -> s`` score
-    differently. The variants with and without heuristics differ only in ``h_sd``.
+    differently. The variants with and without heuristics differ only in ``h_sd``. A
+    ``symmetric`` decoder, for undirected graphs, averages the logits of both orders, each
+    with the same ``h_sd``.
 
     Args:
         embedding_dim: Width of the node embeddings.
@@ -20,6 +22,7 @@ class LinkDecoder(nn.Module):
         hidden_dim: Width of the hidden layers.
         num_layers: Number of hidden layers.
         dropout: Dropout after each hidden layer.
+        symmetric: Score ``(f(s, d) + f(d, s)) / 2``.
     """
 
     def __init__(
@@ -29,9 +32,11 @@ class LinkDecoder(nn.Module):
         hidden_dim: int = 128,
         num_layers: int = 2,
         dropout: float = 0.2,
+        symmetric: bool = False,
     ) -> None:
         super().__init__()
         self.n_heuristics = n_heuristics
+        self.symmetric = bool(symmetric)
         layers: list[nn.Module] = []
         width = 3 * embedding_dim + n_heuristics
         for _ in range(num_layers):
@@ -53,6 +58,13 @@ class LinkDecoder(nn.Module):
         given = 0 if h is None else h.size(1)
         if given != self.n_heuristics:
             raise ValueError(f"The decoder takes {self.n_heuristics} heuristics, got {given}")
+        logits = self._logits(z_src, z_dst, h)
+        if self.symmetric:
+            logits = (logits + self._logits(z_dst, z_src, h)) / 2
+        return logits
+
+    def _logits(self, z_src: Tensor, z_dst: Tensor, h: Tensor | None) -> Tensor:
+        """Return one logit per pair, in the given order."""
         parts = [z_src, z_dst, z_src * z_dst]
         if h is not None:
             parts.append(h)

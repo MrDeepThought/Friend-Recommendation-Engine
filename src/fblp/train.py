@@ -15,7 +15,8 @@ notebook can also show each one:
 3. ``report_*`` evaluates the selected model on test, once, and saves the results.
 
 The models are the heuristic baseline (spec 05), and Node2Vec, GraphSAGE and GATv2, each
-without and with link heuristics (spec 06).
+without and with link heuristics (spec 06). With ``data=ogb_collab`` the same code runs the
+benchmark of spec 07, selecting on validation Hits@50.
 """
 
 import copy
@@ -33,9 +34,10 @@ from omegaconf import DictConfig, OmegaConf
 
 from fblp.config import find_repo_root, resolve_paths
 from fblp.data.build import build_link_splits, save_id_map
+from fblp.data.load_ogb import check_supervision
 from fblp.data.split import LinkSplits
 from fblp.eval.compare import scoring_latency
-from fblp.eval.protocols import LinkScorer, evaluate
+from fblp.eval.protocols import RANKING_MRR, LinkScorer, evaluate
 from fblp.eval.results import add_context, append_results, metric_table, new_run_id, run_context
 from fblp.features.store import FeatureStore
 from fblp.models import classical, node2vec, train_gnn
@@ -56,6 +58,7 @@ def _prepared(cfg: DictConfig, *models: str) -> tuple[DictConfig, LinkSplits]:
     if cfg.model.name not in models:
         expected = " or ".join(f"model={name}" for name in models)
         raise ValueError(f"Expected {expected}, got model={cfg.model.name}")
+    check_supervision(cfg)  # before anything is built: some choices would leak
     cfg = copy.deepcopy(cfg)
     seed_everything(cfg.seed)
     return cfg, build_link_splits(cfg)
@@ -88,7 +91,7 @@ class HeuristicExperiment:
     @cached_property
     def validation(self) -> classical.ValidationData:
         """The featurised validation sets."""
-        return classical.validation_data(self.splits, self.features)
+        return classical.validation_data(self.splits, self.features, self.cfg.eval)
 
 
 @dataclass
@@ -103,7 +106,9 @@ class Node2VecExperiment(HeuristicExperiment):
 
     @cached_property
     def features(self) -> classical.PairFeatures:
-        return node2vec.Node2VecFeatures(self.embeddings.z, self.store)
+        return node2vec.Node2VecFeatures(
+            self.embeddings.z, self.store, directed=self.splits.directed
+        )
 
 
 @dataclass
@@ -179,7 +184,8 @@ def _fit_classical(
 
 
 def fit_heuristic(experiment: HeuristicExperiment, classifier: str | None = None) -> ClassicalFit:
-    """Search one classifier on validation MRR and evaluate the winner on validation.
+    """Search one classifier on ``cfg.eval.select_metric`` (Facebook: validation MRR) and
+    evaluate the winner on validation.
 
     Test data isn't read.
 
@@ -251,7 +257,8 @@ def prepare_gnn(cfg: DictConfig) -> GNNExperiment:
 def fit_gnn(
     experiment: GNNExperiment, on_epoch: Callable[[dict[str, float]], None] | None = None
 ) -> GNNFit:
-    """Train the GNN with early stopping on validation MRR and evaluate it on validation.
+    """Train the GNN with early stopping on ``cfg.eval.select_metric`` (Facebook: validation
+    MRR) and evaluate it on validation.
 
     Test data isn't read. The seed is set again here, so that a fit doesn't depend on what
     ran before it.
@@ -428,6 +435,16 @@ def report_gnn(
 # --- one run ---------------------------------------------------------------------
 
 
+def _val_value(rows: list[dict[str, Any]], select_metric: str) -> float:
+    """Return the overall validation value of ``val/<protocol>/<metric>`` from result rows."""
+    split, protocol, metric = select_metric.split("/")
+    wanted = (split, protocol, "all", metric)
+    for row in rows:
+        if (row["split"], row["protocol"], row["bucket"], row["metric"]) == wanted:
+            return row["value"]
+    return float("nan")
+
+
 def run(cfg: DictConfig, *, group: str = "cli") -> dict[str, Any]:
     """Train the configured model, evaluate validation and test, and record the run.
 
@@ -437,7 +454,8 @@ def run(cfg: DictConfig, *, group: str = "cli") -> dict[str, Any]:
 
     Returns:
         ``run_id``, ``model``, ``classifier``, ``use_heuristics``, ``seed``, the ``params``
-        used, ``val_mrr``, ``latency_ms`` (per ranking query), ``seconds`` (the whole run),
+        used, ``val_mrr``, ``select_metric`` and its validation value ``val_score``,
+        ``latency_ms`` (per ranking query), ``seconds`` (the whole run),
         the result ``rows``, the ``results_file`` they were appended to and the ``artifacts``
         folder (``None`` if models aren't saved). Node2Vec adds ``backend``; the GNNs add
         ``history``, the training curve.
@@ -477,9 +495,9 @@ def run(cfg: DictConfig, *, group: str = "cli") -> dict[str, Any]:
         "use_heuristics": bool(experiment.cfg.use_heuristics),
         "seed": int(experiment.cfg.seed),
         "params": params,
-        "val_mrr": next(
-            row["value"] for row in rows if row["split"] == "val" and row["metric"] == "mrr"
-        ),
+        "val_mrr": _val_value(rows, RANKING_MRR),
+        "select_metric": experiment.cfg.eval.select_metric,
+        "val_score": _val_value(rows, experiment.cfg.eval.select_metric),
         "latency_ms": fit.latency_ms,
         "seconds": seconds,
         "rows": rows,
@@ -494,7 +512,7 @@ def main(cfg: DictConfig) -> None:
     """Entry point of ``python -m fblp.train``; supports Hydra's ``-m`` sweeps."""
     outcome = run(resolve_paths(cfg))
     print(f"Run {outcome['run_id']} ({outcome['classifier']}): {outcome['params']}")
-    for protocol in ("binary", "ranking"):
+    for protocol in ("ogb_official", "binary", "ranking"):
         if any(row["protocol"] == protocol for row in outcome["rows"]):
             print(f"\n{protocol}")
             print(metric_table(outcome["rows"], protocol).to_string())

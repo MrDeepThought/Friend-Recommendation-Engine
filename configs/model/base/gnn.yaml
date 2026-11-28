@@ -3,6 +3,7 @@ device: null              # null: the global `device`. Set cpu if an MPS operato
 hidden_dim: 128           # layer and embedding width
 num_layers: 2
 alpha: 0.5                # weight of the in-neighbour aggregation; 1 - alpha for out-neighbours
+directional: ${oc.select:data.gnn.directional,true}   # false: one plain conv (undirected graph)
 dropout: 0.2              # after each encoder layer
 heads: 4                  # gatv2 only: attention heads, concatenated
 attention_dropout: 0.1    # gatv2 only
@@ -10,6 +11,7 @@ decoder:                  # MLP on [z_s, z_d, z_s * z_d] (+ scaled heuristics)
   hidden_dim: 128
   num_layers: 2
   dropout: 0.2
+  symmetric: ${oc.select:data.gnn.symmetric,false}    # true: score = (f(s,d) + f(d,s)) / 2
 heuristic_log1p:          # heavy-tailed link heuristics: log1p before standardising
   - num_followers_s
   - num_followers_d
@@ -23,4 +25,10 @@ heuristic_log1p:          # heavy-tailed link heuristics: log1p before standardi
   - adar_paths
   - pf_attach_followers
   - pf_attach_followees
+  # the undirected counterparts (a name the run doesn't use is ignored)
+  - deg_s
+  - deg_d
+  - cn
+  - adamic_adar
+  - pa
 save_model: true          # <paths.artifacts>/<run_id>/

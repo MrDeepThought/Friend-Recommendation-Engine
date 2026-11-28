@@ -1,5 +1,6 @@
 """Hydra compose helpers, so notebooks and the CLI share the same configs."""
 
+from collections.abc import Sequence
 from pathlib import Path
 
 from hydra import compose, initialize_config_dir
@@ -51,15 +52,25 @@ def resolve_paths(cfg: DictConfig, root: Path | None = None) -> DictConfig:
     return cfg
 
 
-def seed_overrides(seed: int, data_seed: int) -> list[str]:
+# The data seeds of the Facebook presets and of ``data=ogb_collab``.
+FB_DATA_SEEDS = ("seed", "graph_sample.seed", "split.seed", "ranking.seed")
+OGB_DATA_SEEDS = ("seed", "ogb.seed", "ranking.seed")
+
+
+def seed_overrides(seed: int, data_seed: int, fields: Sequence[str] = FB_DATA_SEEDS) -> list[str]:
     """Return overrides that change the model seed while keeping the data.
 
     ``seed`` also drives the graph sample, the split and the ranking sets. Pinning those to
     ``data_seed`` reuses the same data and cached features, so a rerun measures only what the
     model seed changes: initialisation, batch order, walks, the parameter search and the draw
     of training negatives.
+
+    Args:
+        seed: The model seed.
+        data_seed: The seed the data was built with.
+        fields: The data config's seeds: ``FB_DATA_SEEDS`` or ``OGB_DATA_SEEDS``.
     """
-    data = ("seed", "graph_sample.seed", "split.seed", "ranking.seed")
+    data = fields
     return [f"seed={seed}", *(f"data.{name}={data_seed}" for name in data)]
 
 
