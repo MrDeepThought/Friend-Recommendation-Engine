@@ -9,4 +9,8 @@ ci:                              # bootstrap intervals for ROC-AUC and MRR
   level: 0.95
   seed: ${seed}
 select_metric: val/ranking/mrr   # model selection and early stopping
+latency_queries: 50              # ranking queries timed one by one for a model's latency
+selection:                       # choosing the model to serve, on validation only (spec 06)
+  mrr_tolerance: 0.005           # this close to the best val MRR counts as a tie; ties are
+                                 # broken by mixed, then cold ROC-AUC, then latency
 results_file: ${paths.results}/fb_results.csv   # append-only

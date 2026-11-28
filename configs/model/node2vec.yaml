@@ -1,2 +1,31 @@
-# Placeholder: filled in by spec 06.
+# Node2Vec embeddings of train_mp, then a classical classifier on pair features (spec 06, 3.2).
+defaults:
+  - base/classical@_here_   # classifier, n_iter and the search spaces, as for the baseline
+  - _self_
+
 name: node2vec
+save_model: true          # <paths.artifacts>/<run_id>/model.joblib and embeddings.pt
+
+# Embeddings: trained once per settings and seed, cached under the data cache.
+backend: auto             # auto | pyg (torch_geometric, needs pyg-lib) | gensim (fallback)
+device: cpu               # SparseAdam on MPS isn't relied on; null: the global `device`
+force_rebuild: false      # true retrains; not part of the cache key
+embedding_dim: 64
+walk_length: 20           # nodes per walk
+context_size: 10
+walks_per_node: 10
+num_negative_samples: 1
+p: 1.0                    # both backends sample uniform walks: p and q must stay 1
+q: 1.0
+epochs: 5
+lr: 0.01                  # SparseAdam (pyg backend)
+batch_size: 128           # start nodes per step (pyg backend)
+gensim_workers: 1         # more threads are faster but not repeatable
+
+# One change to the shared search: the pair features are far wider than the heuristics (192
+# embedding columns, plus the heuristics if used), and forests trying 30% of them per split
+# would break the 30 minutes a run may take. sqrt tries about as many columns per split as
+# the baseline's larger setting does.
+rf:
+  search:
+    max_features: {type: choice, values: [sqrt]}

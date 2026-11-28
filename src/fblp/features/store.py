@@ -53,6 +53,35 @@ def constant_columns(table: pd.DataFrame) -> list[str]:
     return [name for name, constant in zip(table.columns, same, strict=True) if constant]
 
 
+def set_split(setname: str) -> str:
+    """Return the split whose graph features a named pair set.
+
+    Raises:
+        ValueError: If the set name is unknown.
+    """
+    if setname not in SET_SPLITS:
+        raise ValueError(f"Unknown set {setname!r}; use one of {tuple(SET_SPLITS)}")
+    return SET_SPLITS[setname]
+
+
+def set_pairs(splits: LinkSplits, setname: str) -> np.ndarray:
+    """Return the ``[P, 2]`` pairs of a named set, in the order of its feature table.
+
+    * ``train_pool``: the training positives, then the training negative pool;
+    * ``val_binary``, ``test_binary``: positives, then negatives (the order of the binary
+      bucket table);
+    * ``val_rank``, ``test_rank``: ``(src, cand)`` of the ranking table, row by row.
+
+    Raises:
+        ValueError: If the set name is unknown.
+    """
+    split = set_split(setname)
+    if setname.endswith("_rank"):
+        return splits.ranking[split][["src", "cand"]].to_numpy(dtype=np.int64)
+    edges = torch.cat([splits.pos(split), splits.neg(split)], dim=1)
+    return edges.numpy().T.copy()
+
+
 def _digest(array: np.ndarray) -> str:
     header = f"{array.dtype}{array.shape}".encode()
     return hashlib.sha1(header + np.ascontiguousarray(array).tobytes()).hexdigest()
@@ -188,6 +217,15 @@ class FeatureStore:
         """
         return self._node_payload(split)["x"]
 
+    def node_statistics(self) -> dict[str, torch.Tensor]:
+        """Return what standardises the node features of any graph, taken from training.
+
+        ``mean`` and ``std`` per feature and the ``anchors`` of the anchor PageRank. A saved
+        model needs them to featurise new graphs.
+        """
+        payload = self._node_payload("train")
+        return {name: payload[name] for name in ("mean", "std", "anchors")}
+
     def _node_payload(self, split: str) -> dict[str, Any]:
         if split not in SPLITS:
             raise ValueError(f"Unknown split {split!r}; use one of {SPLITS}")
@@ -237,27 +275,8 @@ class FeatureStore:
     # --- link features -----------------------------------------------------------
 
     def set_pairs(self, setname: str) -> np.ndarray:
-        """Return the ``[P, 2]`` pairs of a named set, in the order of its feature table.
-
-        * ``train_pool``: the training positives, then the training negative pool;
-        * ``val_binary``, ``test_binary``: positives, then negatives (the order of the
-          binary bucket table);
-        * ``val_rank``, ``test_rank``: ``(src, cand)`` of the ranking table, row by row.
-
-        Raises:
-            ValueError: If the set name is unknown.
-        """
-        split = self._split_of(setname)
-        if setname.endswith("_rank"):
-            return self.splits.ranking[split][["src", "cand"]].to_numpy(dtype=np.int64)
-        edges = torch.cat([self.splits.pos(split), self.splits.neg(split)], dim=1)
-        return edges.numpy().T.copy()
-
-    @staticmethod
-    def _split_of(setname: str) -> str:
-        if setname not in SET_SPLITS:
-            raise ValueError(f"Unknown set {setname!r}; use one of {tuple(SET_SPLITS)}")
-        return SET_SPLITS[setname]
+        """Return the pairs of a named set; see :func:`set_pairs`."""
+        return set_pairs(self.splits, setname)
 
     def link_features(self, split: str, pairs: np.ndarray, setname: str) -> pd.DataFrame:
         """Return the ``[P, K]`` link features of ``pairs``, computed on the split's graph.
@@ -272,7 +291,7 @@ class FeatureStore:
         Raises:
             ValueError: If the set doesn't belong to the split, or the pairs are malformed.
         """
-        if self._split_of(setname) != split:
+        if set_split(setname) != split:
             # Featurising a set on another split's graph would leak edges.
             raise ValueError(f"Set {setname!r} belongs to {SET_SPLITS[setname]!r}, not {split!r}")
         pairs = as_pair_array(pairs, self.splits.num_nodes)

@@ -1,2 +1,8 @@
-# Placeholder: filled in by spec 06.
+# Directional GATv2 with an MLP head, trained end to end (spec 06).
+defaults:
+  - base/gnn@_here_
+  - _self_
+
 name: gatv2
+conv: gatv2
+hidden_dim: 64            # attention memory grows with edges x width

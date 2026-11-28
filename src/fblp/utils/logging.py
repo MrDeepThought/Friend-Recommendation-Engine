@@ -65,15 +65,27 @@ def resolve_mode(mode: str) -> str:
     return mode
 
 
+def shorten_paths(text: str, *roots: str) -> str:
+    """Return ``text`` with local folders shortened.
+
+    The project folder (and any other of ``roots``) becomes relative, ``"."`` on its own, and
+    the home folder becomes ``~``.
+    """
+    # Longest first, in case one project folder lies inside another.
+    folders = sorted({str(find_repo_root()), *roots}, key=len, reverse=True)
+    prefixes = [(root, ".", "") for root in folders] + [(str(Path.home()), "~", "~" + os.sep)]
+    for folder, alone, inside in prefixes:
+        if len(folder) > 1:  # never rewrite the filesystem root
+            text = alone if text == folder else text.replace(folder + os.sep, inside)
+    return text
+
+
 def shareable_config(cfg: DictConfig) -> dict[str, Any]:
     """Return the resolved config without local folder paths.
 
     Paths inside the project become relative to it (the project folder itself becomes
     ``"."``), and the home folder becomes ``~``.
     """
-    # Longest first, in case one project folder lies inside another.
-    roots = sorted({str(find_repo_root()), str(cfg.paths.root)}, key=len, reverse=True)
-    prefixes = [(root, ".", "") for root in roots] + [(str(Path.home()), "~", "~" + os.sep)]
 
     def shorten(value: Any) -> Any:
         if isinstance(value, dict):
@@ -81,9 +93,7 @@ def shareable_config(cfg: DictConfig) -> dict[str, Any]:
         if isinstance(value, list):
             return [shorten(item) for item in value]
         if isinstance(value, str):
-            for folder, alone, inside in prefixes:
-                if len(folder) > 1:  # never rewrite the filesystem root
-                    value = alone if value == folder else value.replace(folder + os.sep, inside)
+            return shorten_paths(value, str(cfg.paths.root))
         return value
 
     return shorten(OmegaConf.to_container(cfg, resolve=True))
@@ -147,13 +157,23 @@ def log_epoch(run: Any, epoch: int, metrics: Mapping[str, float]) -> None:
         logger.warning("W&B logging failed: %s", error)
 
 
+class _ShortPaths(logging.Formatter):
+    """Keep local folders, which hold the user name, out of saved notebook outputs."""
+
+    def format(self, record: logging.LogRecord) -> str:
+        return shorten_paths(super().format(record))
+
+
 def show_progress(level: int = logging.INFO) -> None:
-    """Print the progress messages of ``fblp`` in a notebook, e.g. one line per trial."""
+    """Print the progress messages of ``fblp`` in a notebook, e.g. one line per trial.
+
+    Local paths in the messages are shortened (see :func:`shorten_paths`).
+    """
     package = logging.getLogger("fblp")
     package.setLevel(level)
     if not any(getattr(h, "_fblp_progress", False) for h in package.handlers):
         handler = logging.StreamHandler(sys.stdout)
-        handler.setFormatter(logging.Formatter("%(asctime)s %(message)s", "%H:%M:%S"))
+        handler.setFormatter(_ShortPaths("%(asctime)s %(message)s", "%H:%M:%S"))
         handler._fblp_progress = True
         package.addHandler(handler)
         package.propagate = False  # otherwise a root handler prints every line twice

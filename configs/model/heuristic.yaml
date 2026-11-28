@@ -1,7 +1,9 @@
 # Classical models on link heuristics (spec 05).
+defaults:
+  - base/classical@_here_
+  - _self_
+
 name: heuristic
-classifier: xgb           # rf | xgb | mlp: the one the CLI trains
-n_iter: 20                # parameter sets tried per classifier, selected on val ranking MRR
 save_model: true          # <paths.artifacts>/<run_id>/model.joblib
 permutation:              # permutation importance on val_binary
   n_repeats: 3
@@ -9,33 +11,3 @@ permutation:              # permutation importance on val_binary
   top_k: 20               # features shown in the importance plots
 # Recorded outputs of the old pipeline, read for the comparison table.
 legacy_results: ${paths.root}/Experiments/FB_Models.ipynb
-
-# For each classifier: `fixed` goes to every estimator, `search` is sampled.
-# Distributions: int and uniform (low..high, both ends), loguniform, choice.
-rf:
-  fixed:
-    n_jobs: -1
-  search:
-    n_estimators: {type: int, low: 100, high: 500}
-    max_depth: {type: int, low: 8, high: 30}
-    min_samples_leaf: {type: int, low: 5, high: 60}
-    max_features: {type: choice, values: [sqrt, 0.3]}
-xgb:
-  fixed:
-    tree_method: hist
-    eval_metric: logloss
-    n_estimators: 1000          # upper limit: early stopping on val_binary picks the number
-    early_stopping_rounds: 50
-    n_jobs: -1                  # single-threaded on macOS (fblp.utils.openmp)
-  search:
-    max_depth: {type: int, low: 3, high: 8}
-    learning_rate: {type: loguniform, low: 0.02, high: 0.2}
-    subsample: {type: uniform, low: 0.6, high: 1.0}
-    colsample_bytree: {type: uniform, low: 0.6, high: 1.0}
-mlp:                            # standardised features -> MLPClassifier
-  fixed:
-    early_stopping: true        # on a share of the training pairs
-  search:
-    hidden_layer_sizes: {type: choice, values: [[128, 64], [256, 128, 64]]}
-    alpha: {type: loguniform, low: 1.0e-5, high: 1.0e-3}
-    learning_rate_init: {type: loguniform, low: 1.0e-4, high: 1.0e-2}
