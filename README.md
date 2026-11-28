@@ -82,7 +82,9 @@ Node IDs are the raw IDs of the dataset. An unknown ID or model gives 404, an in
 ### How a recommendation is made
 
 1. **Candidates:** accounts two steps away (ignoring direction), the nearest by embedding
-   (Node2Vec and GNN models only) and the most-followed ones.
+   (Node2Vec and GNN models only) and the most-followed ones. With
+   `serve.cand.popular_policy=fill` (default `always`) the most-followed ones join only when
+   there are fewer than `serve.cand.min_candidates` others.
 2. **Re-ranking:** the model scores every candidate with the same code that evaluated it.
 3. An account **without any edge** gets the most-followed accounts, marked
    `strategy: popularity_fallback`. These aren't model predictions.
@@ -104,9 +106,12 @@ edges hidden:
 
 ```bash
 uv run python -m fblp.serve.evaluate run_id=<run_id>   # appends rows with protocol=retrieval
+# compare settings on validation data, never on test:
+uv run python -m fblp.serve.evaluate run_id=<run_id> serve.retrieval.split=val \
+  serve.cand.popular_policy=fill                         # protocol=retrieval_fill
 ```
 
-Served model `20261127-1554-heuristic-h-6f5f` on `fb_sample`, from the `protocol=retrieval` rows of `results/fb_results.csv` (commit `1ae1a8f`). `all` is every sampled source, `warm` those with an
+Served model `20261127-1554-heuristic-h-6f5f` on `fb_sample`, from the `split=test`, `protocol=retrieval` rows of `results/fb_results.csv` (commit `1ae1a8f`). `all` is every sampled source, `warm` those with an
 edge in the graph with test edges hidden, `lowdeg` those with at most two. Candidate recall is
 over test positives (`n`), the other metrics over sources.
 
