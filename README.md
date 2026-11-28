@@ -123,7 +123,20 @@ uv run python scripts/bench_api.py --url http://localhost:8000 --n 200
 ```
 
 The target is p50 < 100 ms and p95 < 300 ms for uncached `predict_friends` requests with
-`k=10` in the Docker container. **It hasn't been measured in the container yet.**
+`k=10` in the Docker container. The server caches answers, so recreate the container before
+measuring again (`docker compose up -d --force-recreate --wait api`).
+
+Served model `20261127-1554-heuristic-h-6f5f` on `fb_sample` (100,000 nodes, 606,063 edges),
+Docker container on a MacBook M3 Pro (CPU, 2 PyTorch threads), 2026-11-28, 200 uncached
+requests for different warm accounts:
+
+| time | p50 | p95 | max |
+|---|---|---|---|
+| client, with HTTP | 45.8 ms | 62.2 ms | 106.6 ms |
+| server only | 43.0 ms | 57.8 ms | 101.7 ms |
+
+The bundle loaded in 0.3 s (target < 30 s). The `fblp-api` image takes 2.9 GB on disk
+(655 MB compressed content, as reported by `docker images`).
 
 ### Limitations
 
