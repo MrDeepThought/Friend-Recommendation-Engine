@@ -1,5 +1,5 @@
-# CPU image of the Streamlit demo (spec 09): local mode (the model in this container, as on a
-# Hugging Face Space) or api mode (docker compose). No bundle or data is built in.
+# CPU image of the Streamlit demo (spec 09): local mode (the model in this container) or api
+# mode (docker compose). No bundle or data is built in.
 #
 #   docker build -f docker/app.Dockerfile -t fblp-app .
 #   docker run --rm -p 127.0.0.1:7860:7860 -e FBLP_BUNDLE_DIR=/bundle \
@@ -15,7 +15,7 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends libgomp1 \
     && rm -rf /var/lib/apt/lists/*
 
-# User ID 1000, which Hugging Face Spaces runs containers with. Its home holds downloads.
+# A user without root rights. Its home holds downloads.
 RUN useradd --create-home --uid 1000 app
 
 WORKDIR /app

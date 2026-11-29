@@ -6,7 +6,10 @@ and their results in `results/`.
 
 ## Live demo
 
-**Not deployed yet.** The demo runs on your machine and is prepared for a Hugging Face Space.
+**Not hosted online yet.** The demo runs locally; hosting on Streamlit Community Cloud
+(free tier) is planned.
+
+<!-- Screen recording of the app: put it here, e.g. ![Demo recording](docs/demo.gif) -->
 
 ![The Recommend tab: an account, its neighbourhood and the suggested accounts](app/assets/demo-recommend.jpg)
 
@@ -22,7 +25,7 @@ FBLP_BACKEND=local FBLP_BUNDLE_DIR=artifacts/serving/<run_id> \
 # the app calling the API, both in Docker
 FBLP_BUNDLE=./artifacts/serving/<run_id> docker compose up --build  # http://localhost:8501
 
-# the app image alone, as a Space runs it
+# the app image alone
 docker build -f docker/app.Dockerfile -t fblp-app .
 docker run --rm -p 127.0.0.1:7860:7860 -e FBLP_BUNDLE_DIR=/bundle \
   -v "$(pwd)/artifacts/serving/<run_id>:/bundle:ro" fblp-app        # http://localhost:7860
@@ -38,9 +41,13 @@ docker run --rm -p 127.0.0.1:7860:7860 -e FBLP_BUNDLE_DIR=/bundle \
 
 A bundle contains a pickled model, so only load bundles you built or trust.
 
-For a Space, `uv run python scripts/build_hf_space.py` collects the files into
-`outputs/hf_space/` (code and committed results; no data or bundle). Creating a Docker Space
-needs a paid Hugging Face plan.
+The app has no login, so it listens only on your machine (`.streamlit/config.toml`; the
+Docker commands above publish their ports on `127.0.0.1` too).
+
+**Hosting on Streamlit Community Cloud** isn't set up. Before deploying, the project needs a
+tested way to install the `demo` and `serve` packages there, a place to download the bundle
+from (it isn't in this repository), and a check that the local-only address setting works
+there.
 
 **Known limits:** a graph built from every known edge may have no account without
 connections, in which case "Random new user" has nobody to show (this is so for the
