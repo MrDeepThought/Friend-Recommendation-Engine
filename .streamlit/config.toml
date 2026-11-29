@@ -8,6 +8,7 @@ textColor = "#262730"
 gatherUsageStats = false
 
 [server]
+address = "127.0.0.1"     # this machine only: no login. The Docker image passes 0.0.0.0
 headless = true
 maxUploadSize = 1          # MB; the app has no upload widget
 

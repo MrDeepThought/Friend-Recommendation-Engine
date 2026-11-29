@@ -1,5 +1,7 @@
 """Smoke tests of the Streamlit app (spec 09) with bundles of a synthetic graph."""
 
+import tomllib
+
 import pytest
 import streamlit as st
 from streamlit.testing.v1 import AppTest
@@ -108,3 +110,10 @@ def test_benchmarks_and_about_without_a_backend(start):
     headings = [heading.value for heading in app.subheader]
     assert "Test ranking" in headings and any("ogbl-collab" in name for name in headings)
     assert any("Disclaimer" in text.value for text in app.markdown)
+
+
+def test_only_the_container_listens_beyond_this_machine(repo_root):
+    config = tomllib.loads((repo_root / ".streamlit" / "config.toml").read_text())
+    assert config["server"]["address"] == "127.0.0.1"
+    # Inside a container the port must be reachable from outside it.
+    assert "--server.address=0.0.0.0" in (repo_root / "docker" / "app.Dockerfile").read_text()
