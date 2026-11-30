@@ -1,8 +1,9 @@
-# The recommendation API (spec 08). Name the bundle to serve:
+# The recommendation API (spec 08) and the demo that calls it (spec 09). Name the bundle:
 #
-#   FBLP_BUNDLE=./artifacts/serving/<run_id> docker compose up --build api
+#   FBLP_BUNDLE=./artifacts/serving/<run_id> docker compose up --build
 #
 # or put the line FBLP_BUNDLE=./artifacts/serving/<run_id> into a file called .env here.
+# `docker compose up api` starts the API alone.
 services:
   api:
     build:
@@ -16,3 +17,17 @@ services:
       FBLP_TORCH_THREADS: "2"
     volumes:
       - ${FBLP_BUNDLE:?set FBLP_BUNDLE to a bundle folder, e.g. ./artifacts/serving/<run_id>}:/bundle:ro
+
+  app:
+    build:
+      context: .
+      dockerfile: docker/app.Dockerfile
+    image: fblp-app:latest
+    ports:
+      - "127.0.0.1:8501:7860"   # http://localhost:8501
+    environment:
+      FBLP_BACKEND: api
+      FBLP_API_URL: http://api:8000
+    depends_on:
+      api:
+        condition: service_healthy

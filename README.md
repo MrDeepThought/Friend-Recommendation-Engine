@@ -4,6 +4,56 @@ Who should this account follow? A directed follower graph, a leakage-safe split,
 heuristics, Node2Vec, GraphSAGE and GATv2 compared on it. Experiments live in `notebooks/`
 and their results in `results/`.
 
+## Live demo
+
+**Not hosted online yet.** The demo runs locally; hosting on Streamlit Community Cloud
+(free tier) is planned.
+
+<!-- Screen recording of the app: put it here, e.g. ![Demo recording](docs/demo.gif) -->
+
+![The Recommend tab: an account, its neighbourhood and the suggested accounts](app/assets/demo-recommend.jpg)
+
+A Streamlit app: pick an account, see its follow neighbourhood as a graph with the suggested
+accounts, compare two models, and read the recorded benchmarks. It needs a serving bundle
+([see below](#1-build-a-bundle)).
+
+```bash
+# the model inside the app
+FBLP_BACKEND=local FBLP_BUNDLE_DIR=artifacts/serving/<run_id> \
+  uv run streamlit run app/streamlit_app.py                       # http://localhost:8501
+
+# the app calling the API, both in Docker
+FBLP_BUNDLE=./artifacts/serving/<run_id> docker compose up --build  # http://localhost:8501
+
+# the app image alone
+docker build -f docker/app.Dockerfile -t fblp-app .
+docker run --rm -p 127.0.0.1:7860:7860 -e FBLP_BUNDLE_DIR=/bundle \
+  -v "$(pwd)/artifacts/serving/<run_id>:/bundle:ro" fblp-app        # http://localhost:7860
+```
+
+| variable | meaning |
+|---|---|
+| `FBLP_BACKEND` | `local` (default): the model runs in the app; `api`: it calls the API |
+| `FBLP_API_URL` | the API's address in `api` mode (default `http://localhost:8000`) |
+| `FBLP_BUNDLE_DIR`, `FBLP_BUNDLE_DIRS` | `local` mode: the bundle(s); two or more enable the comparison |
+| `FBLP_BUNDLE_REPO` | `local` mode without a folder: a Hugging Face model repository holding one bundle |
+| `FBLP_RESULTS_DIR` | the results CSVs and figures (default `results/`) |
+
+A bundle contains a pickled model, so only load bundles you built or trust.
+
+The app has no login, so it listens only on your machine (`.streamlit/config.toml`; the
+Docker commands above publish their ports on `127.0.0.1` too).
+
+**Hosting on Streamlit Community Cloud** isn't set up. Before deploying, the project needs a
+tested way to install the `demo` and `serve` packages there, a place to download the bundle
+from (it isn't in this repository), and a check that the local-only address setting works
+there.
+
+**Known limits:** a graph built from every known edge may have no account without
+connections, in which case "Random new user" has nobody to show (this is so for the
+`fb_sample` bundle). Suggestions are often dominated by very popular accounts (see
+Limitations).
+
 ## API
 
 A small FastAPI service that serves one trained model (or several) from a **serving bundle**:
