@@ -67,6 +67,15 @@ _CONFIG_COLUMNS = [
 ]
 
 
+def retrieval_protocol(popular_policy: str = "always") -> str:
+    """Name the ``protocol`` of retrieval rows measured under a popularity policy (spec 08).
+
+    ``retrieval`` is ``always``, the policy of the first recorded rows; any other policy
+    adds its name, e.g. ``retrieval_fill``.
+    """
+    return "retrieval" if popular_policy == "always" else f"retrieval_{popular_policy}"
+
+
 def default_results_file() -> Path:
     """Return ``eval.results_file`` of the default config."""
     return Path(load_cfg().eval.results_file)

@@ -24,7 +24,7 @@ def _show(table: pd.DataFrame) -> None:
         st.dataframe(table, hide_index=True)
 
 
-def render(served_run: str | None) -> None:
+def render(served: dict | None) -> None:
     folder = results_view.results_dir()
     results = results_view.facebook_results(folder)
     st.markdown(PROTOCOL)
@@ -47,15 +47,17 @@ def render(served_run: str | None) -> None:
             st.markdown(f"**{name}** ({bucket})")
             _show(results_view.binary_table(results, metric, bucket))
         st.subheader("Retrieval: finding accounts among all of them")
-        if served_run is None:
+        if served is None:
             st.info("Load a model to see its retrieval results.")
         else:
-            st.caption(f"Run {served_run}, with test edges hidden.")
-            table = results_view.retrieval_table(results, served_run)
+            run_id, policy = served["run_id"], results_view.popular_policy(served)
+            st.caption(f"Run {run_id}, popularity policy {policy}, with test edges hidden.")
+            table = results_view.retrieval_table(results, run_id, policy)
             if table.empty:
                 st.info(
-                    "No retrieval results recorded for this model. Run "
-                    f"python -m fblp.serve.evaluate run_id={served_run}"
+                    "No retrieval results recorded for this model and policy. Run "
+                    f"python -m fblp.serve.evaluate run_id={run_id} "
+                    f"serve.cand.popular_policy={policy}"
                 )
             else:
                 st.dataframe(table, hide_index=True)

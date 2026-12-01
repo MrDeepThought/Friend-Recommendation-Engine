@@ -56,7 +56,7 @@ from fblp.utils.env import get_versions
 logger = logging.getLogger(__name__)
 
 BUNDLE_VERSION = 1
-SERVING_GRAPHS = ("full", "test_mp")
+SERVING_GRAPHS = ("full", "val_mp", "test_mp")
 CLASSICAL_MODELS = ("heuristic", "node2vec")
 GNN_MODELS = ("graphsage", "gatv2")
 MANIFEST = "manifest.json"
@@ -199,7 +199,7 @@ def build_bundle(cfg: DictConfig, run_id: str, folder: str | Path | None = None)
     results = load_results(run_cfg.eval.results_file)
     _check_data(splits, results, run_id)
     store = FeatureStore(run_cfg, splits)
-    edges = splits.full if cfg.serve.graph == "full" else splits.test_mp
+    edges = getattr(splits, cfg.serve.graph)
     graph = store.graph_for(edges)
 
     folder = Path(folder) if folder else Path(cfg.serve.output_dir) / run_id

@@ -3,22 +3,32 @@
 Usage::
 
     uv run python -m fblp.serve.evaluate run_id=<run_id>
+    uv run python -m fblp.serve.evaluate run_id=<run_id> serve.retrieval.split=val \
+        serve.cand.popular_policy=always
 
-The protocols of spec 04 score fixed candidate lists. Here a bundle is built on ``test_mp``
-(test edges hidden) and every sampled source runs through candidate generation and
-re-ranking. All test positives of a source count as hits:
+The protocols of spec 04 score fixed candidate lists. Here a bundle is built on the split's
+feature graph (``serve.retrieval.split``: ``test_mp`` hides the test edges, ``val_mp`` the
+validation and test edges) and every sampled source runs through candidate generation and
+re-ranking. All the split's positives of a source count as hits:
 
 ===================  ==================================================================
 ``candidate_recall`` share of the sources' test positives among the stage-1 candidates
 ``recall@K``         per source, the share of its positives in the top K; averaged
 ``mrr``              per source, 1 / rank of its first positive among all re-ranked
                      candidates (0 if none is a candidate); averaged
+``top3_share@10``    over the top 10 lists of the sources the model served: the share of all
+                     places taken by the three accounts that appear most often
+``distinct@10``      the number of distinct accounts in those lists
 ===================  ==================================================================
 
 Slices by the source's degree in the serving graph: ``all``, ``warm`` (it has an edge) and
 ``lowdeg`` (at most ``eval.lowdeg_threshold`` edges). A source without edges gets the
-popularity fallback, which counts as it is. Rows are appended to the results CSV with
-``protocol=retrieval``; ``n`` is the positives for candidate recall, otherwise the sources.
+popularity fallback, which counts as it is. Rows are appended to the results CSV with the
+split and ``protocol=retrieval_fill`` (``retrieval`` under the ``always`` popularity policy);
+``n`` is the positives for candidate recall, the sources the model served for the two list
+metrics, and otherwise the sources.
+
+Choose settings with ``split=val``; run ``split=test`` only for a final configuration.
 """
 
 import copy
@@ -26,6 +36,7 @@ import json
 import logging
 import sys
 import time
+from collections import Counter
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
@@ -36,15 +47,23 @@ from omegaconf import DictConfig
 
 from fblp.config import load_cfg
 from fblp.data.build import build_link_splits
-from fblp.eval.results import add_context, append_results, run_context
+from fblp.eval.results import (
+    add_context,
+    append_results,
+    retrieval_protocol,
+    run_context,
+)
 from fblp.serve.bundle import GNN_MODELS, MANIFEST, build_bundle, run_config, split_arguments
-from fblp.serve.engine import Recommender
+from fblp.serve.engine import STRATEGY_MODEL, Recommender
 from fblp.utils.seed import seed_everything
 
 logger = logging.getLogger(__name__)
 
 PROTOCOL = "retrieval"
+SPLITS = ("val", "test")
 SLICES = ("all", "warm", "lowdeg")
+LIST_LENGTH = 10  # of the lists the repetition metrics look at
+TOP_ITEMS = 3
 
 
 def retrieval_queries(
@@ -61,7 +80,7 @@ def retrieval_queries(
     Returns:
         One row per source: ``source``, ``degree``, ``strategy``, ``n_positives``,
         ``n_candidates``, ``found`` (positives among the candidates), ``ranks`` (their
-        1-based ranks) and ``seconds``.
+        1-based ranks), ``top`` (the first 10 candidates) and ``seconds``.
     """
     if n_queries < 1:
         raise ValueError("serve.retrieval.n_queries must be positive")
@@ -89,6 +108,7 @@ def retrieval_queries(
                 "n_candidates": int(ranking.nodes.size),
                 "found": int(ranks.size),
                 "ranks": ranks.tolist(),
+                "top": ranking.nodes[:LIST_LENGTH].tolist(),
                 "seconds": seconds,
             }
         )
@@ -97,8 +117,30 @@ def retrieval_queries(
     return pd.DataFrame(rows)
 
 
+def repetition(lists: Sequence[Sequence[int]]) -> list[tuple[str, float]]:
+    """Say how alike recommendation lists are.
+
+    Returns:
+        ``top3_share@10``, the share of all places taken by the three most frequent
+        accounts, and ``distinct@10``, the number of different accounts. Empty if the lists
+        hold nothing.
+    """
+    counts = Counter(node for found in lists for node in found[:LIST_LENGTH])
+    if not counts:
+        return []
+    top = sum(count for _, count in counts.most_common(TOP_ITEMS))
+    return [
+        (f"top{TOP_ITEMS}_share@{LIST_LENGTH}", top / sum(counts.values())),
+        (f"distinct@{LIST_LENGTH}", float(len(counts))),
+    ]
+
+
 def retrieval_rows(
-    queries: pd.DataFrame, recall_k: Sequence[int], lowdeg_threshold: int
+    queries: pd.DataFrame,
+    recall_k: Sequence[int],
+    lowdeg_threshold: int,
+    split: str = "test",
+    protocol: str = PROTOCOL,
 ) -> list[dict[str, Any]]:
     """Return result rows (without run context) for every slice of the queries.
 
@@ -126,10 +168,12 @@ def retrieval_rows(
             values.append((f"recall@{k}", float(np.mean(recall)), len(part)))
         reciprocal = [1 / min(ranks) if len(ranks) else 0.0 for ranks in part["ranks"]]
         values.append(("mrr", float(np.mean(reciprocal)), len(part)))
+        served = part[part["strategy"] == STRATEGY_MODEL]
+        values += [(name, value, len(served)) for name, value in repetition(served["top"])]
         rows += [
             {
-                "split": "test",
-                "protocol": PROTOCOL,
+                "split": split,
+                "protocol": protocol,
                 "bucket": bucket,
                 "metric": metric,
                 "value": float(value),
@@ -141,7 +185,7 @@ def retrieval_rows(
 
 
 def evaluate_retrieval(cfg: DictConfig, run_id: str) -> dict[str, Any]:
-    """Build the ``test_mp`` bundle of a run, evaluate retrieval and record the rows.
+    """Build a run's bundle without the split's edges, evaluate retrieval and record rows.
 
     Args:
         cfg: A composed config: ``paths`` and ``serve``.
@@ -153,8 +197,13 @@ def evaluate_retrieval(cfg: DictConfig, run_id: str) -> dict[str, Any]:
     """
     seed_everything(cfg.seed)
     cfg = copy.deepcopy(cfg)
-    cfg.serve.graph = "test_mp"
-    folder = Path(cfg.serve.output_dir) / f"{run_id}-test_mp"
+    split = cfg.serve.retrieval.split
+    if split not in SPLITS:
+        raise ValueError(f"Unknown serve.retrieval.split {split!r}; use one of {SPLITS}")
+    cfg.serve.graph = f"{split}_mp"
+    policy = cfg.serve.cand.popular_policy
+    protocol = retrieval_protocol(policy)
+    folder = Path(cfg.serve.output_dir) / f"{run_id}-{split}_mp"
     build_bundle(cfg, run_id, folder)
     manifest = json.loads((folder / MANIFEST).read_text())
     run_cfg = run_config(cfg, Path(cfg.paths.artifacts) / run_id)
@@ -162,9 +211,9 @@ def evaluate_retrieval(cfg: DictConfig, run_id: str) -> dict[str, Any]:
     recommender = Recommender.load(folder)
     settings = cfg.serve.retrieval
     queries = retrieval_queries(
-        recommender, splits.test_pos.numpy(), settings.n_queries, settings.seed
+        recommender, splits.pos(split).numpy(), settings.n_queries, settings.seed
     )
-    rows = retrieval_rows(queries, settings.recall_k, manifest["lowdeg_threshold"])
+    rows = retrieval_rows(queries, settings.recall_k, manifest["lowdeg_threshold"], split, protocol)
     context = run_context(
         run_cfg,
         model=manifest["model"],
@@ -177,7 +226,7 @@ def evaluate_retrieval(cfg: DictConfig, run_id: str) -> dict[str, Any]:
     context["use_heuristics"] = manifest["use_heuristics"]
     rows = add_context(rows, context)
     path = append_results(rows, run_cfg.eval.results_file)
-    logger.info("Appended %d retrieval rows of %s to %s", len(rows), run_id, path)
+    logger.info("Appended %d %s %s rows of %s to %s", len(rows), split, protocol, run_id, path)
     return {"rows": rows, "queries": queries, "bundle": folder, "results_file": path}
 
 

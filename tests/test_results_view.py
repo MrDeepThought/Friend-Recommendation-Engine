@@ -37,11 +37,29 @@ def test_retrieval_table_holds_the_recorded_values(folder):
     results = view.facebook_results(folder)
     rows = results[(results["protocol"] == "retrieval") & (results["split"] == "test")]
     run_id = rows["run_id"].iloc[-1]
-    table = view.retrieval_table(results, run_id).set_index("metric")
-    for row in rows[rows["run_id"] == run_id].itertuples(index=False):
+    rows = rows[rows["run_id"] == run_id].drop_duplicates(["bucket", "metric"], keep="last")
+    table = view.retrieval_table(results, run_id, "always").set_index("metric")
+    for row in rows.itertuples(index=False):
         assert table.loc[row.metric, row.bucket] == row.value
         assert table.loc[row.metric, f"n {row.bucket}"] == row.n
     assert view.retrieval_table(results, "no-such-run").empty
+
+
+def test_retrieval_table_keeps_the_policies_apart(folder):
+    results = view.facebook_results(folder)
+    old = results[(results["protocol"] == "retrieval") & (results["split"] == "test")].head(1)
+    new = old.assign(protocol="retrieval_fill", value=old["value"] + 0.5)
+    both = pd.concat([old, new])
+    run_id, metric, bucket = old.iloc[0][["run_id", "metric", "bucket"]]
+    for policy, rows in (("always", old), ("fill", new)):
+        table = view.retrieval_table(both, run_id, policy).set_index("metric")
+        assert table.loc[metric, bucket] == rows["value"].iloc[0]
+
+
+def test_popular_policy_of_a_manifest():
+    assert view.popular_policy({"serve": {"cand": {"popular_policy": "fill"}}}) == "fill"
+    assert view.popular_policy({"serve": {"cand": {}}}) == "always"  # older bundles
+    assert view.popular_policy({}) == "always"
 
 
 def test_missing_files(tmp_path):

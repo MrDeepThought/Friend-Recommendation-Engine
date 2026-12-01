@@ -1,6 +1,7 @@
 """Candidates, bundles, the recommendation engine and retrieval evaluation (spec 08)."""
 
 import json
+import shutil
 import subprocess
 import sys
 from importlib.util import find_spec
@@ -65,6 +66,41 @@ def test_candidates_leave_out_the_source_and_its_followees():
 def test_popular_candidates_are_the_most_followed():
     generator = CandidateGenerator(_adjacency(TOY, 8), SETTINGS)
     assert generator.popular.tolist() == [3, 4]  # two followers each, ties by node number
+
+
+def test_fill_adds_popular_accounts_only_when_needed():
+    adjacency = _adjacency(TOY, 8)
+    always = CandidateGenerator(adjacency, {**SETTINGS, "popular": 8, "ann": 0})
+    assert always.popular_policy == "always"  # the default, as for older bundles
+    others = always.two_hop(0)
+    banned = {0, 1, 2}
+    usable = [node for node in others.tolist() if node not in banned]
+
+    def fill(wanted, node=0, **more):
+        settings = {**SETTINGS, "popular": 8, "ann": 0, **more}
+        settings |= {"popular_policy": "fill", "min_candidates": wanted}
+        return CandidateGenerator(adjacency, settings).generate(node)
+
+    enough = fill(len(usable))
+    assert enough.nodes.tolist() == sorted(usable)
+    assert not enough.sources[:, 2].any()
+    # One short: the most followed account that isn't a candidate or banned joins.
+    topped = fill(len(usable) + 1)
+    added = [n for n in always.popular.tolist() if n not in banned and n not in usable][0]
+    assert topped.nodes.tolist() == sorted([*usable, added])
+    assert [topped.labels(row) for row in np.flatnonzero(topped.sources[:, 2])] == [["popular"]]
+    # Never beyond the popular list.
+    assert fill(100, popular=1).nodes.size <= len(usable) + 1
+    for node in range(8):
+        everything = set(always.generate(node).nodes.tolist())
+        for wanted in (1, 3, 100):
+            assert set(fill(wanted, node).nodes.tolist()) <= everything
+
+
+@pytest.mark.parametrize("bad", [{"popular_policy": "never"}, {"min_candidates": 0}])
+def test_bad_popularity_settings(bad):
+    with pytest.raises(ValueError):
+        CandidateGenerator(_adjacency(TOY, 8), {**SETTINGS, **bad})
 
 
 def test_embedding_neighbours_by_inner_product():
@@ -152,6 +188,50 @@ def test_serving_graphs(serving):
     src, dst = splits.test_pos.numpy()
     assert not np.asarray(hidden.graph.adj[src, dst]).any()  # test edges stay hidden
     assert np.asarray(full.graph.adj[src, dst]).all()
+
+
+def test_validation_graph_hides_validation_and_test_edges(serving, tmp_path):
+    cfg = serving.configs["heuristic-rf"].copy()
+    cfg.serve.graph = "val_mp"
+    run_id = serving.run_ids["heuristic-rf"]
+    bundle = bundles.load_bundle(bundles.build_bundle(cfg, run_id, tmp_path / "val"))
+    splits = build_link_splits(cfg)
+    assert bundle.graph.adj.nnz == splits.val_mp.size(1)
+    for edges in (splits.val_pos, splits.test_pos):
+        src, dst = edges.numpy()
+        assert not np.asarray(bundle.graph.adj[src, dst]).any()
+
+
+def test_bundles_without_popularity_settings_load(serving, tmp_path):
+    folder = tmp_path / "old"
+    shutil.copytree(serving.full["heuristic-rf"], folder)
+    manifest = json.loads((folder / bundles.MANIFEST).read_text())
+    for name in ("popular_policy", "min_candidates"):
+        del manifest["serve"]["cand"][name]
+    (folder / bundles.MANIFEST).write_text(json.dumps(manifest))
+    old = Recommender.load(folder)
+    assert old.generator.popular_policy == "always"
+    node = old.random_node("warm", 1)
+    cfg = serving.configs["heuristic-rf"].copy()
+    cfg.serve.graph = "full"
+    cfg.serve.cand.popular_policy = "always"
+    run_id = serving.run_ids["heuristic-rf"]
+    explicit = Recommender.load(bundles.build_bundle(cfg, run_id, tmp_path / "always"))
+    assert old.recommend(node) == explicit.recommend(node)
+
+
+def test_fill_leaves_the_fallback_unchanged(serving, tmp_path):
+    cfg = serving.configs["heuristic-rf"].copy()
+    cfg.serve.graph = "test_mp"
+    cfg.serve.cand.popular_policy = "fill"
+    run_id = serving.run_ids["heuristic-rf"]
+    folder = bundles.build_bundle(cfg, run_id, tmp_path / "fill")
+    filled = Recommender.load(folder)
+    assert filled.generator.popular_policy == "fill"
+    cfg.serve.cand.popular_policy = "always"
+    always = Recommender.load(bundles.build_bundle(cfg, run_id, tmp_path / "always"))
+    node = always.random_node("cold", 2)
+    assert filled.recommend(node) == always.recommend(node)
 
 
 def test_bundle_errors(serving, tmp_path):
@@ -360,6 +440,8 @@ def test_retrieval_metrics_by_hand():
             "n_positives": [4, 1],
             "found": [2, 0],
             "ranks": [[2, 30], []],
+            "strategy": ["model", "popularity_fallback"],
+            "top": [[7, 8, 9, 10], [1, 2]],
         }
     )
     rows = evaluate.retrieval_rows(queries, [10, 50], lowdeg_threshold=2)
@@ -370,6 +452,20 @@ def test_retrieval_metrics_by_hand():
     assert found["all", "mrr"] == (pytest.approx((1 / 2 + 0) / 2), 2)
     assert found["lowdeg", "mrr"] == (0.0, 1)
     assert found["warm", "mrr"] == found["all", "mrr"]
+    # The list metrics count only the sources the model served.
+    assert found["all", "top3_share@10"] == (pytest.approx(3 / 4), 1)
+    assert found["all", "distinct@10"] == (4.0, 1)
+    assert ("lowdeg", "distinct@10") not in found
+    assert {(r["split"], r["protocol"]) for r in rows} == {("test", "retrieval")}
+
+
+def test_repetition_by_hand():
+    lists = [[1, 2, 3], [1, 2, 4], [1, 5, 6], list(range(100, 120))]
+    found = dict(evaluate.repetition(lists))
+    # 1 appears three times, 2 twice, then any one other: 6 of 19 places (10 per list).
+    assert found["top3_share@10"] == pytest.approx(6 / 19)
+    assert found["distinct@10"] == 16
+    assert evaluate.repetition([]) == []
 
 
 def test_retrieval_evaluation_records_rows(serving):
@@ -381,8 +477,17 @@ def test_retrieval_evaluation_records_rows(serving):
     assert len(outcome["queries"]) == 40
     assert outcome["bundle"].name == f"{run_id}-test_mp"
     rows = load_results(outcome["results_file"])
-    rows = rows[(rows["protocol"] == "retrieval") & (rows["run_id"] == run_id)]
-    assert set(rows["metric"]) == {"candidate_recall", "recall@10", "recall@50", "mrr"}
+    assert cfg.serve.cand.popular_policy == "fill"  # the default (spec 08, Amendment A)
+    rows = rows[(rows["protocol"] == "retrieval_fill") & (rows["run_id"] == run_id)]
+    assert set(rows["metric"]) == {
+        "candidate_recall",
+        "recall@10",
+        "recall@50",
+        "mrr",
+        "top3_share@10",
+        "distinct@10",
+    }
+    assert set(rows["split"]) >= {"test"}
     assert {"all", "warm"} <= set(rows["bucket"])
     values = rows[rows["bucket"] == "all"].set_index("metric")["value"]
     assert 0 <= values["recall@10"] <= values["recall@50"] <= 1
@@ -390,3 +495,28 @@ def test_retrieval_evaluation_records_rows(serving):
     splits = build_link_splits(cfg)
     sources = outcome["queries"]["source"]
     assert set(sources) <= set(splits.test_pos[0].tolist())
+
+
+@pytest.mark.parametrize(
+    ("policy", "protocol"), [("always", "retrieval"), ("fill", "retrieval_fill")]
+)
+def test_validation_retrieval(serving, policy, protocol):
+    cfg = serving.configs["node2vec"].copy()
+    cfg.serve.retrieval.n_queries = 30
+    cfg.serve.retrieval.split = "val"
+    cfg.serve.cand.popular_policy = policy
+    run_id = serving.run_ids["node2vec"]
+    outcome = evaluate.evaluate_retrieval(cfg, run_id)
+    assert outcome["bundle"].name == f"{run_id}-val_mp"
+    assert {(r["split"], r["protocol"]) for r in outcome["rows"]} == {("val", protocol)}
+    splits = build_link_splits(cfg)
+    assert set(outcome["queries"]["source"]) <= set(splits.val_pos[0].tolist())
+    graph = bundles.load_bundle(outcome["bundle"]).graph
+    assert graph.adj.nnz == splits.val_mp.size(1)
+
+
+def test_unknown_retrieval_split(serving):
+    cfg = serving.configs["heuristic-rf"].copy()
+    cfg.serve.retrieval.split = "train"
+    with pytest.raises(ValueError, match="retrieval.split"):
+        evaluate.evaluate_retrieval(cfg, serving.run_ids["heuristic-rf"])

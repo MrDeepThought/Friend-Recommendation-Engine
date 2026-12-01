@@ -5,7 +5,9 @@ cheap generators propose candidates, and their union is re-ranked by the model:
 
 * ``2hop``: nodes two steps away, ignoring edge direction, most paths first;
 * ``ann``: nodes whose embedding has the largest inner product with the source's;
-* ``popular``: the most-followed nodes, so that the list is never empty.
+* ``popular``: the most-followed nodes, so that the list is never empty. Under the policy
+  ``always`` they all join; under ``fill`` only as many as are needed to reach
+  ``min_candidates``.
 
 Every generator breaks ties by node number, so a request always gets the same answer.
 """
@@ -23,6 +25,10 @@ TWO_HOP = "2hop"
 ANN = "ann"
 POPULAR = "popular"
 SOURCES = (TWO_HOP, ANN, POPULAR)
+ALWAYS = "always"
+FILL = "fill"
+POPULAR_POLICIES = (ALWAYS, FILL)
+DEFAULT_MIN_CANDIDATES = 100
 
 
 def top_by_score(nodes: np.ndarray, scores: np.ndarray, k: int) -> np.ndarray:
@@ -72,9 +78,13 @@ class CandidateGenerator:
 
     Args:
         adjacency: Binary directed adjacency of the serving graph.
-        settings: ``two_hop``, ``ann``, ``popular`` (candidates of each) and
-            ``faiss_min_nodes``.
+        settings: ``two_hop``, ``ann``, ``popular`` (candidates of each),
+            ``faiss_min_nodes``, and optionally ``popular_policy`` (``always``) and
+            ``min_candidates`` (100), which older bundles don't have.
         embeddings: ``[N, D]`` node vectors; ``None`` skips the ``ann`` generator.
+
+    Raises:
+        ValueError: On an unknown policy, or a ``min_candidates`` below 1.
     """
 
     def __init__(
@@ -85,6 +95,14 @@ class CandidateGenerator:
     ) -> None:
         self.adjacency = adjacency.tocsr()
         self.settings = dict(settings)
+        self.popular_policy = self.settings.get("popular_policy", ALWAYS)
+        if self.popular_policy not in POPULAR_POLICIES:
+            raise ValueError(
+                f"Unknown popular_policy {self.popular_policy!r}; use one of {POPULAR_POLICIES}"
+            )
+        self.min_candidates = self.settings.get("min_candidates", DEFAULT_MIN_CANDIDATES)
+        if self.min_candidates < 1:
+            raise ValueError("min_candidates must be positive")
         # Both directions of every edge; a reciprocated edge counts twice.
         both = self.adjacency.astype(np.float32) + self.adjacency.T.astype(np.float32)
         self.both = both.tocsr()
@@ -141,11 +159,18 @@ class CandidateGenerator:
             node: Source node number.
             exclude_existing: Leave out the nodes ``node`` already follows.
         """
-        proposals = [self.two_hop(node), self.nearest(node), self.popular]
-        nodes = np.unique(np.concatenate(proposals).astype(np.int64))
-        banned = [np.array([node])]
+        banned = np.array([node])
         if exclude_existing:
-            banned.append(self.followees(node))
-        nodes = nodes[~np.isin(nodes, np.concatenate(banned))]
+            banned = np.append(banned, self.followees(node))
+        proposals = [self.two_hop(node), self.nearest(node)]
+        popular = self.popular
+        if self.popular_policy == FILL:
+            others = np.setdiff1d(np.concatenate(proposals), banned)
+            missing = max(self.min_candidates - others.size, 0)
+            new = popular[~np.isin(popular, banned) & ~np.isin(popular, others)]
+            popular = new[:missing]  # most followed first
+        proposals.append(popular)
+        nodes = np.unique(np.concatenate(proposals).astype(np.int64))
+        nodes = nodes[~np.isin(nodes, banned)]
         sources = np.column_stack([np.isin(nodes, found) for found in proposals])
         return Candidates(nodes, sources)

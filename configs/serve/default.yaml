@@ -1,18 +1,21 @@
 # The serving bundle and the recommendation engine (spec 08). A bundle keeps a copy of these
 # settings, so a server needs no Hydra configs.
 name: default
-graph: full               # full: every known edge | test_mp: for the offline retrieval evaluation
+graph: full               # full: every known edge | val_mp, test_mp: for the retrieval evaluation
 output_dir: ${paths.artifacts}/serving     # bundles go to <output_dir>/<run_id>
 cand:                     # stage 1: which accounts get scored
   two_hop: 500            # reachable in 2 steps ignoring direction, most paths first
   ann: 200                # nearest by embedding inner product (Node2Vec and GNN bundles)
   popular: 50             # most-followed, so that the list is never empty
+  popular_policy: fill    # fill: they join only to reach min_candidates | always: they compete
+  min_candidates: 100     # fill: top up with popular accounts below this (the largest k)
   faiss_min_nodes: 200000 # use faiss (extra `ann`) for the ann search from this many nodes
 fallback_size: 100        # most-followed accounts offered to a node without any edge
 cache_size: 10000         # recommendations kept in memory
 ego:
   max_edges: 500          # edges returned with an ego graph
 retrieval:                # offline evaluation over the whole catalogue (python -m fblp.serve.evaluate)
+  split: test             # val | test: whose edges to find, on a graph without them
   n_queries: 1000         # source nodes with a test positive
   recall_k: [10, 50]
   seed: ${seed}
