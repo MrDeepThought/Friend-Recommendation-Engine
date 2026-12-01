@@ -42,6 +42,7 @@ with tabs[1]:
     else:
         compare.render(client, models, settings)
 with tabs[2]:
-    benchmarks.render(settings.model if settings else None)
+    served = next((m for m in models if settings and m["run_id"] == settings.model), None)
+    benchmarks.render(served)
 with tabs[3]:
     about.render()

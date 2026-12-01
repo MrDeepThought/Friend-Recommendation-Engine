@@ -7,7 +7,7 @@ cand:                     # stage 1: which accounts get scored
   two_hop: 500            # reachable in 2 steps ignoring direction, most paths first
   ann: 200                # nearest by embedding inner product (Node2Vec and GNN bundles)
   popular: 50             # most-followed, so that the list is never empty
-  popular_policy: always  # always: they always compete | fill: only to reach min_candidates
+  popular_policy: fill    # fill: they join only to reach min_candidates | always: they compete
   min_candidates: 100     # fill: top up with popular accounts below this (the largest k)
   faiss_min_nodes: 200000 # use faiss (extra `ann`) for the ann search from this many nodes
 fallback_size: 100        # most-followed accounts offered to a node without any edge

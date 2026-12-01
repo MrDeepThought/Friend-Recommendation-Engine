@@ -4,7 +4,7 @@ Usage::
 
     uv run python -m fblp.serve.evaluate run_id=<run_id>
     uv run python -m fblp.serve.evaluate run_id=<run_id> serve.retrieval.split=val \
-        serve.cand.popular_policy=fill
+        serve.cand.popular_policy=always
 
 The protocols of spec 04 score fixed candidate lists. Here a bundle is built on the split's
 feature graph (``serve.retrieval.split``: ``test_mp`` hides the test edges, ``val_mp`` the
@@ -24,7 +24,7 @@ re-ranking. All the split's positives of a source count as hits:
 Slices by the source's degree in the serving graph: ``all``, ``warm`` (it has an edge) and
 ``lowdeg`` (at most ``eval.lowdeg_threshold`` edges). A source without edges gets the
 popularity fallback, which counts as it is. Rows are appended to the results CSV with the
-split and ``protocol=retrieval`` (``retrieval_fill`` under the ``fill`` popularity policy);
+split and ``protocol=retrieval_fill`` (``retrieval`` under the ``always`` popularity policy);
 ``n`` is the positives for candidate recall, the sources the model served for the two list
 metrics, and otherwise the sources.
 
@@ -47,9 +47,13 @@ from omegaconf import DictConfig
 
 from fblp.config import load_cfg
 from fblp.data.build import build_link_splits
-from fblp.eval.results import add_context, append_results, run_context
+from fblp.eval.results import (
+    add_context,
+    append_results,
+    retrieval_protocol,
+    run_context,
+)
 from fblp.serve.bundle import GNN_MODELS, MANIFEST, build_bundle, run_config, split_arguments
-from fblp.serve.candidates import ALWAYS
 from fblp.serve.engine import STRATEGY_MODEL, Recommender
 from fblp.utils.seed import seed_everything
 
@@ -198,7 +202,7 @@ def evaluate_retrieval(cfg: DictConfig, run_id: str) -> dict[str, Any]:
         raise ValueError(f"Unknown serve.retrieval.split {split!r}; use one of {SPLITS}")
     cfg.serve.graph = f"{split}_mp"
     policy = cfg.serve.cand.popular_policy
-    protocol = PROTOCOL if policy == ALWAYS else f"{PROTOCOL}_{policy}"
+    protocol = retrieval_protocol(policy)
     folder = Path(cfg.serve.output_dir) / f"{run_id}-{split}_mp"
     build_bundle(cfg, run_id, folder)
     manifest = json.loads((folder / MANIFEST).read_text())

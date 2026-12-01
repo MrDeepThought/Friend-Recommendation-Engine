@@ -10,7 +10,7 @@ from pathlib import Path
 import pandas as pd
 
 from fblp.eval.compare import official_table
-from fblp.eval.results import load_results, pivot_results
+from fblp.eval.results import load_results, pivot_results, retrieval_protocol
 
 FB_RESULTS = "fb_results.csv"
 OGB_RESULTS = "ogb_collab_results.csv"
@@ -72,14 +72,20 @@ def binary_table(results: pd.DataFrame, metric: str, bucket: str = "all") -> pd.
     return flatten(pivot_results("binary", metric, bucket, results=results))
 
 
-def retrieval_table(results: pd.DataFrame, run_id: str) -> pd.DataFrame:
+def popular_policy(manifest: dict) -> str:
+    """Return a bundle's popularity policy; a manifest without one means ``always``."""
+    return manifest.get("serve", {}).get("cand", {}).get("popular_policy", "always")
+
+
+def retrieval_table(results: pd.DataFrame, run_id: str, policy: str = "always") -> pd.DataFrame:
     """Return the test retrieval metrics of one run: a row per metric, a column per slice.
 
-    Empty if the run has none. The latest row of each slice and metric counts.
+    Only rows measured under the popularity ``policy`` count. Empty if the run has none.
+    The latest row of each slice and metric counts.
     """
     rows = results[
         (results["run_id"] == run_id)
-        & (results["protocol"] == "retrieval")
+        & (results["protocol"] == retrieval_protocol(policy))
         & (results["split"] == "test")
     ]
     if rows.empty:

@@ -212,8 +212,12 @@ def test_bundles_without_popularity_settings_load(serving, tmp_path):
     old = Recommender.load(folder)
     assert old.generator.popular_policy == "always"
     node = old.random_node("warm", 1)
-    current = Recommender.load(serving.full["heuristic-rf"])
-    assert old.recommend(node) == current.recommend(node)
+    cfg = serving.configs["heuristic-rf"].copy()
+    cfg.serve.graph = "full"
+    cfg.serve.cand.popular_policy = "always"
+    run_id = serving.run_ids["heuristic-rf"]
+    explicit = Recommender.load(bundles.build_bundle(cfg, run_id, tmp_path / "always"))
+    assert old.recommend(node) == explicit.recommend(node)
 
 
 def test_fill_leaves_the_fallback_unchanged(serving, tmp_path):
@@ -224,7 +228,8 @@ def test_fill_leaves_the_fallback_unchanged(serving, tmp_path):
     folder = bundles.build_bundle(cfg, run_id, tmp_path / "fill")
     filled = Recommender.load(folder)
     assert filled.generator.popular_policy == "fill"
-    always = Recommender.load(serving.test["heuristic-rf"])
+    cfg.serve.cand.popular_policy = "always"
+    always = Recommender.load(bundles.build_bundle(cfg, run_id, tmp_path / "always"))
     node = always.random_node("cold", 2)
     assert filled.recommend(node) == always.recommend(node)
 
@@ -472,7 +477,8 @@ def test_retrieval_evaluation_records_rows(serving):
     assert len(outcome["queries"]) == 40
     assert outcome["bundle"].name == f"{run_id}-test_mp"
     rows = load_results(outcome["results_file"])
-    rows = rows[(rows["protocol"] == "retrieval") & (rows["run_id"] == run_id)]
+    assert cfg.serve.cand.popular_policy == "fill"  # the default (spec 08, Amendment A)
+    rows = rows[(rows["protocol"] == "retrieval_fill") & (rows["run_id"] == run_id)]
     assert set(rows["metric"]) == {
         "candidate_recall",
         "recall@10",

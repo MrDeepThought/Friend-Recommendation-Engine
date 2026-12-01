@@ -131,10 +131,11 @@ Node IDs are the raw IDs of the dataset. An unknown ID or model gives 404, an in
 
 ### How a recommendation is made
 
-1. **Candidates:** accounts two steps away (ignoring direction), the nearest by embedding
-   (Node2Vec and GNN models only) and the most-followed ones. With
-   `serve.cand.popular_policy=fill` (default `always`) the most-followed ones join only when
-   there are fewer than `serve.cand.min_candidates` others.
+1. **Candidates:** accounts two steps away (ignoring direction) and the nearest by
+   embedding (Node2Vec and GNN models only). The most-followed ones join only when there are
+   fewer than `serve.cand.min_candidates` (100) others
+   (`serve.cand.popular_policy=fill`). With `always` they compete for every account. The
+   policy is stored in the bundle; one built without it uses `always`.
 2. **Re-ranking:** the model scores every candidate with the same code that evaluated it.
 3. An account **without any edge** gets the most-followed accounts, marked
    `strategy: popularity_fallback`. These aren't model predictions.

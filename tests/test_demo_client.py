@@ -33,6 +33,8 @@ def _without_latency(answer):
 def test_same_models_and_nodes(clients):
     remote, local = _both(clients, "models")
     assert remote == local
+    for model in local:  # the Benchmarks tab reads the popularity policy from here
+        assert model["serve"]["cand"]["popular_policy"] == "fill"
     for bucket in ("warm", "lowdeg", "cold"):
         first, second = _both(clients, "random_node", bucket, 3)
         assert first == second
