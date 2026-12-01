@@ -21,3 +21,5 @@ artifacts/
 !/src/fblp/data/
 # Project instructions and specs are kept locally only.
 .claude/
+# Streamlit secrets (tokens) are never committed.
+.streamlit/secrets.toml
