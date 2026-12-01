@@ -51,8 +51,8 @@ there.
 
 **Known limits:** a graph built from every known edge may have no account without
 connections, in which case "Random new user" has nobody to show (this is so for the
-`fb_sample` bundle). Suggestions are often dominated by very popular accounts (see
-Limitations).
+`fb_sample` bundle). Very popular accounts can dominate the suggestions, above all for
+accounts with few connections (see Limitations).
 
 ## API
 
@@ -156,21 +156,31 @@ also has to find the right accounts among all of them. That is measured separate
 edges hidden:
 
 ```bash
-uv run python -m fblp.serve.evaluate run_id=<run_id>   # appends rows with protocol=retrieval
+uv run python -m fblp.serve.evaluate run_id=<run_id>   # appends rows with protocol=retrieval_fill
 # compare settings on validation data, never on test:
 uv run python -m fblp.serve.evaluate run_id=<run_id> serve.retrieval.split=val \
-  serve.cand.popular_policy=fill                         # protocol=retrieval_fill
+  serve.cand.popular_policy=always                       # protocol=retrieval
 ```
 
-Served model `20261127-1554-heuristic-h-6f5f` on `fb_sample`, from the `split=test`, `protocol=retrieval` rows of `results/fb_results.csv` (commit `1ae1a8f`). `all` is every sampled source, `warm` those with an
-edge in the graph with test edges hidden, `lowdeg` those with at most two. Candidate recall is
-over test positives (`n`), the other metrics over sources.
+Served model `20261127-1554-heuristic-h-6f5f` on `fb_sample` with the default `fill`
+popularity policy, from the `split=test`, `protocol=retrieval_fill` rows of
+`results/fb_results.csv` (commit `472d854`). `all` is every sampled source, `warm` those with
+an edge in the graph with test edges hidden, `lowdeg` those with at most two. Candidate
+recall is over test positives (`n`), the other metrics over sources.
 
 | sources | candidate recall | Recall@10 | Recall@50 | MRR |
 |---|---|---|---|---|
-| all | 0.546 (n = 1,713) | 0.319 (n = 1,000) | 0.440 (n = 1,000) | 0.097 (n = 1,000) |
-| warm | 0.553 (n = 1,691) | 0.325 (n = 979) | 0.449 (n = 979) | 0.099 (n = 979) |
+| all | 0.543 (n = 1,713) | 0.339 (n = 1,000) | 0.450 (n = 1,000) | 0.167 (n = 1,000) |
+| warm | 0.551 (n = 1,691) | 0.346 (n = 979) | 0.459 (n = 979) | 0.170 (n = 979) |
 | lowdeg | 0.241 (n = 112) | 0.176 (n = 105) | 0.246 (n = 105) | 0.037 (n = 105) |
+
+The three accounts suggested most often take 13.1% of all places in the top 10 lists
+(n = 979 sources the model served), and 28.8% for `lowdeg` sources
+(n = 84).
+
+The earlier `always` policy (`protocol=retrieval`, commit `1ae1a8f`) gave, for `all`:
+candidate recall 0.546, Recall@10 0.319, Recall@50 0.440, MRR 0.097.
+The policy was chosen on validation data (`split=val` rows) before this test run.
 
 ### Latency
 
@@ -184,7 +194,8 @@ measuring again (`docker compose up -d --force-recreate --wait api`).
 
 Served model `20261127-1554-heuristic-h-6f5f` on `fb_sample` (100,000 nodes, 606,063 edges),
 Docker container on a MacBook M3 Pro (CPU, 2 PyTorch threads), 2026-11-28, 200 uncached
-requests for different warm accounts:
+requests for different warm accounts (with the earlier `always` popularity policy; not
+measured again since):
 
 | time | p50 | p95 | max |
 |---|---|---|---|
@@ -196,9 +207,11 @@ The bundle loaded in 0.3 s (target < 30 s). The `fblp-api` image takes 2.9 GB on
 
 ### Limitations
 
-- **Popular accounts rank very high.** The served model often puts a few most-followed
-  accounts first, even without any connection to the source. A likely cause is that it was
-  trained against uniformly random non-edges, where a popular destination signals an edge.
+- **Popular accounts can rank very high.** The served model can put a most-followed account
+  first, even without any connection to the source. The `fill` policy offers these accounts
+  only when there are fewer than 100 other candidates, which still happens for accounts with
+  few connections. A likely cause is that the model was trained against uniformly random
+  non-edges, where a popular destination signals an edge.
 - The graph is a fixed snapshot: new accounts and follows aren't seen until a new bundle is
   built.
 - Features were learned on a sparser graph than the one served.

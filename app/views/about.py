@@ -31,6 +31,6 @@ the Benchmarks tab.
     st.markdown(
         "**Data:** an anonymised sample of a follower graph; account IDs are integers with no "
         "personal information attached.\n\n"
-        "**Disclaimer:** Portfolio demo on an anonymised sample graph. Suggestions are "
-        "frequently dominated by very popular accounts."
+        "**Disclaimer:** Portfolio demo on an anonymised sample graph. Very popular accounts "
+        "can dominate the suggestions, above all for accounts with few connections."
     )
